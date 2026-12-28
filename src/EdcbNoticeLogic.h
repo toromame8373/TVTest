@@ -209,6 +209,195 @@ inline std::string BuildCrashIssueUrl(const std::string &repoUrl,
 		+ "&body=" + PercentEncode(body);
 }
 
+// ---- Detailed error reports ----
+// Where an operation failed, as far as it can be determined.
+// Unknown is reported honestly instead of guessing a cause.
+enum class ErrorStage {
+	Unknown,
+	DriverFileNotFound,	// DLL file / dependency not found
+	DriverLoadFailed,	// DLL load failed (bitness, runtime, ...)
+	DriverCreateFailed,	// CreateBonDriver failed
+	TunerOpenFailed,	// IBonDriver::OpenTuner returned error
+	TunerNotOpened,
+	AlreadyOpened,
+	SetChannelFailed,	// IBonDriver::SetChannel returned error
+	Pending,		// previous request still running
+	PhysicalDriverDenied,	// blocked by the one-place policy
+	EdcbResolveFailed,	// host name resolution
+	EdcbConnectRefused,
+	EdcbConnectTimeout,
+	EdcbConnectFailed,	// other connect errors
+	EdcbSendFailed,
+	EdcbNoResponse,		// recv failed / timed out / closed
+	EdcbBadResponse,	// malformed response
+	EdcbRejected,		// server returned non-success
+};
+
+inline const char *ErrorStageLabel(ErrorStage stage)
+{
+	switch (stage) {
+	case ErrorStage::DriverFileNotFound: return "ドライバファイルが見つからない";
+	case ErrorStage::DriverLoadFailed: return "DLL読み込み失敗";
+	case ErrorStage::DriverCreateFailed: return "BonDriver作成失敗（CreateBonDriver）";
+	case ErrorStage::TunerOpenFailed: return "チューナーオープン失敗（OpenTuner）";
+	case ErrorStage::TunerNotOpened: return "チューナーが開かれていない";
+	case ErrorStage::AlreadyOpened: return "既に開かれている";
+	case ErrorStage::SetChannelFailed: return "選局失敗（SetChannel）";
+	case ErrorStage::Pending: return "前回の処理が完了していない";
+	case ErrorStage::PhysicalDriverDenied: return "物理BonDriver直接使用の禁止";
+	case ErrorStage::EdcbResolveFailed: return "接続先の名前解決失敗";
+	case ErrorStage::EdcbConnectRefused: return "接続拒否";
+	case ErrorStage::EdcbConnectTimeout: return "接続タイムアウト";
+	case ErrorStage::EdcbConnectFailed: return "接続失敗";
+	case ErrorStage::EdcbSendFailed: return "送信失敗";
+	case ErrorStage::EdcbNoResponse: return "応答なし／受信失敗";
+	case ErrorStage::EdcbBadResponse: return "応答形式が不正";
+	case ErrorStage::EdcbRejected: return "EDCBが受け付けなかった";
+	default: return "段階不明";
+	}
+}
+
+inline const char *ErrorStageHint(ErrorStage stage)
+{
+	switch (stage) {
+	case ErrorStage::DriverFileNotFound:
+		return "BonDriverの置き場所とファイル名、必要なDLLが揃っているか確認してください。";
+	case ErrorStage::DriverLoadFailed:
+		return "TVTestとBonDriverのビット数（32/64）が合っているか、必要なランタイムが入っているか確認してください。";
+	case ErrorStage::DriverCreateFailed:
+	case ErrorStage::TunerOpenFailed:
+		return "他のアプリがチューナーを掴んでいないか、共有サーバー（EDCB側）が起動しているか確認してください。";
+	case ErrorStage::SetChannelFailed:
+		return "チューナーが録画等で使用中でないか、チャンネル設定が合っているか確認してください。";
+	case ErrorStage::Pending:
+		return "少し待ってからもう一度試してください。";
+	case ErrorStage::PhysicalDriverDenied:
+		return "視聴はネットワーク系クライアントBonDriver経由にしてください。物理ドライバを使う場合はiniで AllowPhysicalBonDriver=1 を明示してください。";
+	case ErrorStage::EdcbResolveFailed:
+		return "iniの EdcbHost の指定を確認してください。";
+	case ErrorStage::EdcbConnectRefused:
+	case ErrorStage::EdcbConnectTimeout:
+	case ErrorStage::EdcbConnectFailed:
+		return "EDCB（EpgTimerSrv）が起動しているか、EdcbHost/EdcbPort とEDCB側のネットワーク接続許可・アクセス制御を確認してください。";
+	case ErrorStage::EdcbNoResponse:
+	case ErrorStage::EdcbSendFailed:
+		return "EDCBが応答しているか、接続先がEDCBのCtrlCmdポートか確認してください。";
+	case ErrorStage::EdcbRejected:
+		return "EDCB側の予約設定やチューナー空き状況を確認してください。";
+	default:
+		return "ログを確認してください。原因は特定できていません。";
+	}
+}
+
+// Classify a LibISDB error_code by category name and value.
+// BonDriverSourceFilter::ErrorCode order: Success, NotLoaded,
+// AlreadyLoaded, CreateBonDriverFailed, TunerOpenFailed,
+// TunerNotOpened, TunerAlreadyOpened, SetChannelFailed, Pending.
+// system category values are Win32 error codes.
+inline ErrorStage ClassifyBonDriverError(
+		const std::string &category, int value)
+{
+	if (category == "BonDriverSourceFilter") {
+		switch (value) {
+		case 1: return ErrorStage::DriverLoadFailed;	// NotLoaded
+		case 2: return ErrorStage::AlreadyOpened;	// AlreadyLoaded
+		case 3: return ErrorStage::DriverCreateFailed;
+		case 4: return ErrorStage::TunerOpenFailed;
+		case 5: return ErrorStage::TunerNotOpened;
+		case 6: return ErrorStage::AlreadyOpened;
+		case 7: return ErrorStage::SetChannelFailed;
+		case 8: return ErrorStage::Pending;
+		default: return ErrorStage::Unknown;
+		}
+	}
+	if (category == "system") {
+		switch (value) {
+		case 2:		// ERROR_FILE_NOT_FOUND
+		case 3:		// ERROR_PATH_NOT_FOUND
+		case 126:	// ERROR_MOD_NOT_FOUND
+			return ErrorStage::DriverFileNotFound;
+		case 193:	// ERROR_BAD_EXE_FORMAT
+		case 14001:	// ERROR_SXS_CANT_GEN_ACTCTX
+			return ErrorStage::DriverLoadFailed;
+		default:
+			return ErrorStage::Unknown;
+		}
+	}
+	return ErrorStage::Unknown;
+}
+
+// Classify a Winsock error (WSAGetLastError / getaddrinfo).
+inline ErrorStage ClassifyWinsockError(int wsaCode, bool resolvePhase)
+{
+	if (resolvePhase)
+		return ErrorStage::EdcbResolveFailed;
+	switch (wsaCode) {
+	case 10061: return ErrorStage::EdcbConnectRefused;	// WSAECONNREFUSED
+	case 10060: return ErrorStage::EdcbConnectTimeout;	// WSAETIMEDOUT
+	case 10051:	// WSAENETUNREACH
+	case 10065:	// WSAEHOSTUNREACH
+	case 10050:	// WSAENETDOWN
+		return ErrorStage::EdcbConnectFailed;
+	case 10054:	// WSAECONNRESET
+	case 10053:	// WSAECONNABORTED
+		return ErrorStage::EdcbNoResponse;
+	default:
+		return ErrorStage::EdcbConnectFailed;
+	}
+}
+
+// Replace path-like tokens (containing a separator) with their
+// file name, so dialogs never show full paths.
+inline std::string ScrubPaths(const std::string &in)
+{
+	std::string out;
+	std::string token;
+	auto flush = [&out, &token]() {
+		if (token.find_first_of("\\/") != std::string::npos)
+			out += BaseNameOnly(token);
+		else
+			out += token;
+		token.clear();
+	};
+	for (char c : in) {
+		if (c == ' ' || c == '\t' || c == '"' || c == '\''
+				|| c == '(' || c == ')' || c == '\r' || c == '\n') {
+			flush();
+			out += c;
+		} else {
+			token += c;
+		}
+	}
+	flush();
+	return out;
+}
+
+struct ErrorReport {
+	std::string operation;	// what was being attempted
+	ErrorStage stage = ErrorStage::Unknown;
+	std::string target;	// BonDriver file name / host:port
+	std::string codeText;	// error code / return value, if known
+	std::string detail;	// original error text (paths scrubbed)
+};
+
+inline std::string BuildErrorReportText(const ErrorReport &r)
+{
+	std::string s = r.operation + "に失敗しました。\n\n";
+	s += "段階: ";
+	s += ErrorStageLabel(r.stage);
+	s += "\n";
+	if (!r.target.empty())
+		s += "対象: " + SanitizeField(BaseNameOnly(r.target)) + "\n";
+	if (!r.codeText.empty())
+		s += "エラーコード: " + SanitizeField(r.codeText) + "\n";
+	if (!r.detail.empty())
+		s += "詳細: " + ScrubPaths(r.detail) + "\n";
+	s += "\n次に確認すること: ";
+	s += ErrorStageHint(r.stage);
+	s += "\n";
+	return s;
+}
+
 } // namespace edcbnotice
 
 #endif

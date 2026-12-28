@@ -40,29 +40,33 @@ public:
 	bool IsInitialized() const { return m_fInitialized; }
 };
 
-bool SendAll(SOCKET Sock, const std::vector<uint8_t> &Data)
+bool SendAll(SOCKET Sock, const std::vector<uint8_t> &Data, int *pWsaError)
 {
 	size_t Sent = 0;
 	while (Sent < Data.size()) {
 		const int Result = ::send(
 			Sock, reinterpret_cast<const char *>(Data.data() + Sent),
 			static_cast<int>(Data.size() - Sent), 0);
-		if (Result == SOCKET_ERROR || Result == 0)
+		if (Result == SOCKET_ERROR || Result == 0) {
+			*pWsaError = ::WSAGetLastError();
 			return false;
+		}
 		Sent += static_cast<size_t>(Result);
 	}
 	return true;
 }
 
-bool RecvAll(SOCKET Sock, uint8_t *pData, size_t Size)
+bool RecvAll(SOCKET Sock, uint8_t *pData, size_t Size, int *pWsaError)
 {
 	size_t Received = 0;
 	while (Received < Size) {
 		const int Result = ::recv(
 			Sock, reinterpret_cast<char *>(pData + Received),
 			static_cast<int>(Size - Received), 0);
-		if (Result == SOCKET_ERROR || Result == 0)
+		if (Result == SOCKET_ERROR || Result == 0) {
+			*pWsaError = Result == SOCKET_ERROR ? ::WSAGetLastError() : 0;
 			return false;
+		}
 		Received += static_cast<size_t>(Result);
 	}
 	return true;
@@ -71,30 +75,44 @@ bool RecvAll(SOCKET Sock, uint8_t *pData, size_t Size)
 // Sends one command and reads the response payload.
 bool Transact(
 	SOCKET Sock, const std::vector<uint8_t> &Request,
-	std::vector<uint8_t> *pResponse, String *pError)
+	std::vector<uint8_t> *pResponse, String *pError,
+	EdcbErrorInfo *pErrorInfo)
 {
-	if (!SendAll(Sock, Request)) {
+	int WsaError = 0;
+	if (!SendAll(Sock, Request, &WsaError)) {
 		*pError = TEXT("EDCBへの送信に失敗しました。");
+		pErrorInfo->Stage = edcbnotice::ErrorStage::EdcbSendFailed;
+		pErrorInfo->Code = WsaError;
 		return false;
 	}
 	uint8_t Head[8];
-	if (!RecvAll(Sock, Head, sizeof(Head))) {
+	if (!RecvAll(Sock, Head, sizeof(Head), &WsaError)) {
 		*pError = TEXT("EDCBから応答がありません。");
+		pErrorInfo->Stage = WsaError == WSAETIMEDOUT
+			? edcbnotice::ErrorStage::EdcbConnectTimeout
+			: edcbnotice::ErrorStage::EdcbNoResponse;
+		pErrorInfo->Code = WsaError;
 		return false;
 	}
 	uint32_t Param = 0, DataSize = 0;
 	if (!edcbcore::ParseResponseHeader(Head, &Param, &DataSize)
 			|| DataSize > 64 * 1024 * 1024) {
 		*pError = TEXT("EDCBの応答形式が不正です。");
+		pErrorInfo->Stage = edcbnotice::ErrorStage::EdcbBadResponse;
+		pErrorInfo->Code = static_cast<int>(Param);
 		return false;
 	}
 	pResponse->resize(DataSize);
-	if (DataSize > 0 && !RecvAll(Sock, pResponse->data(), DataSize)) {
+	if (DataSize > 0 && !RecvAll(Sock, pResponse->data(), DataSize, &WsaError)) {
 		*pError = TEXT("EDCBの応答受信に失敗しました。");
+		pErrorInfo->Stage = edcbnotice::ErrorStage::EdcbNoResponse;
+		pErrorInfo->Code = WsaError;
 		return false;
 	}
 	if (Param != edcbcore::kCmdSuccess) {
 		*pError = TEXT("EDCBが予約を受け付けませんでした。");
+		pErrorInfo->Stage = edcbnotice::ErrorStage::EdcbRejected;
+		pErrorInfo->Code = static_cast<int>(Param);
 		return false;
 	}
 	return true;
@@ -105,16 +123,22 @@ bool Transact(
 
 bool EdcbAddReserve(
 	const String &Host, unsigned int Port, unsigned int TimeoutMs,
-	const edcbcore::Reserve &Program, String *pError)
+	const edcbcore::Reserve &Program, String *pError,
+	EdcbErrorInfo *pErrorInfo)
 {
 	String Error;
 	if (pError == nullptr)
 		pError = &Error;
 	pError->clear();
+	EdcbErrorInfo ErrorInfo;
+	if (pErrorInfo == nullptr)
+		pErrorInfo = &ErrorInfo;
+	*pErrorInfo = EdcbErrorInfo();
 
 	CWinsockInit Winsock;
 	if (!Winsock.IsInitialized()) {
 		*pError = TEXT("Winsockを初期化できません。");
+		pErrorInfo->Code = ::WSAGetLastError();
 		return false;
 	}
 
@@ -125,6 +149,7 @@ bool EdcbAddReserve(
 			CP_UTF8, 0, Host.c_str(), -1, nullptr, 0, nullptr, nullptr);
 		if (Length <= 1) {
 			*pError = TEXT("EDCBの接続先が指定されていません。");
+			pErrorInfo->Stage = edcbnotice::ErrorStage::EdcbResolveFailed;
 			return false;
 		}
 		HostA.resize(static_cast<size_t>(Length));
@@ -140,12 +165,16 @@ bool EdcbAddReserve(
 	Hints.ai_socktype = SOCK_STREAM;
 	Hints.ai_protocol = IPPROTO_TCP;
 	addrinfo *pAddr = nullptr;
-	if (::getaddrinfo(HostA.c_str(), szPort, &Hints, &pAddr) != 0 || pAddr == nullptr) {
+	const int GaiResult = ::getaddrinfo(HostA.c_str(), szPort, &Hints, &pAddr);
+	if (GaiResult != 0 || pAddr == nullptr) {
 		*pError = TEXT("EDCBの接続先を解決できません。");
+		pErrorInfo->Stage = edcbnotice::ClassifyWinsockError(GaiResult, true);
+		pErrorInfo->Code = GaiResult;
 		return false;
 	}
 
 	SOCKET Sock = INVALID_SOCKET;
+	int ConnectError = 0;
 	for (addrinfo *p = pAddr; p != nullptr; p = p->ai_next) {
 		Sock = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
 		if (Sock == INVALID_SOCKET)
@@ -157,19 +186,23 @@ bool EdcbAddReserve(
 			reinterpret_cast<const char *>(&Timeout), sizeof(Timeout));
 		if (::connect(Sock, p->ai_addr, static_cast<int>(p->ai_addrlen)) == 0)
 			break;
+		ConnectError = ::WSAGetLastError();
 		::closesocket(Sock);
 		Sock = INVALID_SOCKET;
 	}
 	::freeaddrinfo(pAddr);
 	if (Sock == INVALID_SOCKET) {
-		*pError = TEXT("EDCBに接続できません。接続先とEDCB側のネットワーク接続許可を確認してください。");
+		*pError = TEXT("EDCBに接続できません。");
+		pErrorInfo->Stage =
+			edcbnotice::ClassifyWinsockError(ConnectError, false);
+		pErrorInfo->Code = ConnectError;
 		return false;
 	}
 
 	bool fOK = false;
 	std::vector<uint8_t> Response;
 	edcbcore::Reserve Reserve;
-	if (Transact(Sock, edcbcore::BuildGetDefaultReserveRequest(), &Response, pError)
+	if (Transact(Sock, edcbcore::BuildGetDefaultReserveRequest(), &Response, pError, pErrorInfo)
 			&& edcbcore::ParseReserveResponse(Response.data(), Response.size(), &Reserve)) {
 		// Keep the server's recording settings preset; fill program fields.
 		Reserve.title = Program.title;
@@ -185,9 +218,10 @@ bool EdcbAddReserve(
 		Reserve.startTimeEpg = Program.startTimeEpg;
 		Reserve.reserveStatus = 0;
 		Reserve.recFileNameList.clear();
-		fOK = Transact(Sock, edcbcore::BuildAddReserveRequest(Reserve), &Response, pError);
+		fOK = Transact(Sock, edcbcore::BuildAddReserveRequest(Reserve), &Response, pError, pErrorInfo);
 	} else if (pError->empty()) {
 		*pError = TEXT("EDCBの既定予約を取得できません。");
+		pErrorInfo->Stage = edcbnotice::ErrorStage::EdcbBadResponse;
 	}
 
 	::closesocket(Sock);

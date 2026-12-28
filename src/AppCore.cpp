@@ -74,6 +74,87 @@ void CAppCore::OnError(const LibISDB::ErrorHandler *pErrorHandler, LPCTSTR pszTi
 }
 
 
+
+namespace
+{
+
+std::string ToUtf8(LPCTSTR psz)
+{
+	if (psz == nullptr || psz[0] == TEXT('\0'))
+		return std::string();
+#ifdef UNICODE
+	const int Length = ::WideCharToMultiByte(
+		CP_UTF8, 0, psz, -1, nullptr, 0, nullptr, nullptr);
+	if (Length <= 1)
+		return std::string();
+	std::string Result(Length - 1, '\0');
+	::WideCharToMultiByte(CP_UTF8, 0, psz, -1, &Result[0], Length,
+		nullptr, nullptr);
+	return Result;
+#else
+	return psz;
+#endif
+}
+
+String FromUtf8(const std::string &Text)
+{
+#ifdef UNICODE
+	const int Length = ::MultiByteToWideChar(
+		CP_UTF8, 0, Text.c_str(), -1, nullptr, 0);
+	if (Length <= 1)
+		return String();
+	String Result(Length - 1, TEXT('\0'));
+	::MultiByteToWideChar(CP_UTF8, 0, Text.c_str(), -1, &Result[0], Length);
+	return Result;
+#else
+	return Text;
+#endif
+}
+
+} // namespace
+
+
+void CAppCore::ShowErrorReportText(const String &Text)
+{
+	m_App.AddLogRaw(CLogItem::LogType::Error, Text.c_str());
+	if (!m_fSilent)
+		m_App.UICore.GetSkin()->ShowErrorMessage(Text.c_str());
+}
+
+
+void CAppCore::ShowDetailedError(
+	LPCTSTR pszOperation,
+	const LibISDB::ErrorHandler *pErrorHandler,
+	LPCTSTR pszTarget)
+{
+	edcbnotice::ErrorReport Report;
+	Report.operation = ToUtf8(pszOperation);
+	Report.target = ToUtf8(pszTarget);
+	if (pErrorHandler != nullptr) {
+		const std::error_code &Code = pErrorHandler->GetLastErrorCode();
+		Report.stage = edcbnotice::ClassifyBonDriverError(
+			Code.category().name(), Code.value());
+		if (Code) {
+			char szCode[128];
+			::wsprintfA(szCode, "%s:%d", Code.category().name(), Code.value());
+			Report.codeText = szCode;
+		}
+		Report.detail = ToUtf8(pErrorHandler->GetLastErrorText());
+		if (!IsStringEmpty(pErrorHandler->GetLastErrorAdvise())) {
+			if (!Report.detail.empty())
+				Report.detail += " ";
+			Report.detail += ToUtf8(pErrorHandler->GetLastErrorAdvise());
+		}
+		if (!IsStringEmpty(pErrorHandler->GetLastErrorSystemMessage())) {
+			if (!Report.detail.empty())
+				Report.detail += " ";
+			Report.detail += ToUtf8(pErrorHandler->GetLastErrorSystemMessage());
+		}
+	}
+	ShowErrorReportText(
+		FromUtf8(edcbnotice::BuildErrorReportText(Report)));
+}
+
 void CAppCore::SetSilent(bool fSilent)
 {
 	m_fSilent = fSilent;
@@ -414,15 +495,18 @@ bool CAppCore::SetChannel(int Space, int Channel, int ServiceID/* = -1*/, bool f
 		m_App.CoreEngine.SetServiceSelectInfo(&ServiceSel);
 
 		if (!pSourceFilter->SetChannelAndPlay(pChInfo->GetSpace(), pChInfo->GetChannelIndex())) {
-			m_App.AddLogRaw(CLogItem::LogType::Error, pSourceFilter->GetLastErrorText());
 			m_App.ChannelManager.SetCurrentChannel(OldSpace, OldChannel);
 			// The client driver may have refused because the
 			// only tuner is recording (e.g. a reserve entered
 			// directly on the EDCB side that this TVTest knows
 			// about only through a handed-over reserve).
-			CheckEdcbSingleTunerBlock(
-				pChInfo->GetNetworkID(),
-				pChInfo->GetTransportStreamID());
+			if (!CheckEdcbSingleTunerBlock(
+					pChInfo->GetNetworkID(),
+					pChInfo->GetTransportStreamID())) {
+				ShowDetailedError(TEXT("選局すること"),
+					pSourceFilter,
+					m_App.CoreEngine.GetDriverFileName());
+			}
 			return false;
 		}
 
@@ -972,7 +1056,9 @@ bool CAppCore::OpenTuner(LPCTSTR pszFileName)
 		::SetCursor(hcurOld);
 	} else {
 		::SetCursor(hcurOld);
-		OnError(&m_App.CoreEngine, TEXT("BonDriverの初期化ができません。"));
+		ShowDetailedError(TEXT("チューナーを開くこと"),
+				&m_App.CoreEngine,
+				m_App.CoreEngine.GetDriverFileName());
 	}
 
 	m_App.UICore.SetStatusBarTrace(false);
@@ -996,7 +1082,9 @@ bool CAppCore::OpenTuner()
 		if (OpenAndInitializeTuner(OpenTunerFlag::NoUI)) {
 			m_App.AppEventManager.OnTunerOpened();
 		} else {
-			OnError(&m_App.CoreEngine, TEXT("BonDriverの初期化ができません。"));
+			ShowDetailedError(TEXT("チューナーを開くこと"),
+				&m_App.CoreEngine,
+				m_App.CoreEngine.GetDriverFileName());
 			fOK = false;
 		}
 	}
@@ -1013,8 +1101,12 @@ bool CAppCore::OpenAndInitializeTuner(OpenTunerFlag OpenFlags)
 			m_App.CoreEngine.GetDriverFileName())) {
 		// Physical BonDrivers are kept in one place (the EDCB side);
 		// viewing goes through a network client BonDriver.
-		OnError(TEXT("物理BonDriver \"{}\" の直接使用は禁止されています。視聴はネットワーク系クライアントBonDriver経由にしてください。物理ドライバを使う場合はiniで AllowPhysicalBonDriver=1 を明示してください。"),
-			m_App.CoreEngine.GetDriverFileName());
+		edcbnotice::ErrorReport Report;
+		Report.operation = ToUtf8(TEXT("チューナーを開くこと"));
+		Report.stage = edcbnotice::ErrorStage::PhysicalDriverDenied;
+		Report.target = ToUtf8(m_App.CoreEngine.GetDriverFileName());
+		ShowErrorReportText(
+			FromUtf8(edcbnotice::BuildErrorReportText(Report)));
 		return false;
 	}
 	CDriverOptions::BonDriverOptions Options(m_App.CoreEngine.GetDriverFileName());
@@ -1401,12 +1493,22 @@ bool CAppCore::StartRecordViaEdcb(
 	}
 
 	String Error;
+	EdcbErrorInfo ErrorInfo;
 	if (!EdcbAddReserve(
 			m_App.RecordOptions.GetEdcbHost(),
 			m_App.RecordOptions.GetEdcbPort(),
 			m_App.RecordOptions.GetEdcbTimeoutMs(),
-			Reserve, &Error)) {
-		OnError(TEXT("EDCBへ録画予約を渡せませんでした。{} チューナー競合の場合は、視聴と録画で同じ物理チューナーを共有していないか、EDCB側のチューナー設定を確認してください。"), Error);
+			Reserve, &Error, &ErrorInfo)) {
+		edcbnotice::ErrorReport Report;
+		Report.operation = ToUtf8(TEXT("EDCBへ録画予約を渡すこと"));
+		Report.stage = ErrorInfo.Stage;
+		Report.target = ToUtf8(m_App.RecordOptions.GetEdcbHost().c_str())
+			+ ":" + std::to_string(m_App.RecordOptions.GetEdcbPort());
+		if (ErrorInfo.Code != 0)
+			Report.codeText = std::to_string(ErrorInfo.Code);
+		Report.detail = ToUtf8(Error.c_str());
+		ShowErrorReportText(
+			FromUtf8(edcbnotice::BuildErrorReportText(Report)));
 		if (fReleasedNow && m_App.RecordOptions.GetEdcbReopenAfterRecord()
 				&& !m_App.CoreEngine.IsTunerOpen()) {
 			if (OpenTuner())
@@ -1663,7 +1765,8 @@ bool CAppCore::StartRecord(
 	m_App.AppEventManager.OnRecordingStart(&RecStartInfo);
 	m_App.CoreEngine.ResetErrorCount();
 	if (!m_App.RecordManager.StartRecord(szFileName, fTimeShift)) {
-		OnError(&m_App.RecordManager, TEXT("録画を開始できません。"));
+		ShowDetailedError(TEXT("録画を開始すること"),
+				&m_App.RecordManager, nullptr);
 		return false;
 	}
 	m_App.TaskTrayManager.SetStatus(
@@ -1744,7 +1847,8 @@ bool CAppCore::StartReservedRecord()
 	m_App.CoreEngine.ResetErrorCount();
 	if (!m_App.RecordManager.StartRecord(szFileName, false, true)) {
 		m_App.RecordManager.CancelReserve();
-		OnError(&m_App.RecordManager, TEXT("録画を開始できません。"));
+		ShowDetailedError(TEXT("録画を開始すること"),
+				&m_App.RecordManager, nullptr);
 		return false;
 	}
 	String ActualFileName;
@@ -1819,7 +1923,8 @@ bool CAppCore::RelayRecord(LPCTSTR pszFileName)
 	if (IsStringEmpty(pszFileName) || !m_App.RecordManager.IsRecording())
 		return false;
 	if (!m_App.RecordManager.RelayFile(pszFileName)) {
-		OnError(&m_App.RecordManager, TEXT("録画ファイルを切り替えできません。"));
+		ShowDetailedError(TEXT("録画ファイルを切り替えること"),
+			&m_App.RecordManager, nullptr);
 		return false;
 	}
 	m_App.AddLog(TEXT("録画ファイルを切り替えました {}"), pszFileName);

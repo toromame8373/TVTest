@@ -95,6 +95,41 @@ int main()
 	assert(urlOn.find("BonDriver_Proxy.dll") != std::string::npos);
 	assert(urlOn.find("someone") == std::string::npos);
 
+	// Error stage classification
+	assert(ClassifyBonDriverError("BonDriverSourceFilter", 4) == ErrorStage::TunerOpenFailed);
+	assert(ClassifyBonDriverError("BonDriverSourceFilter", 3) == ErrorStage::DriverCreateFailed);
+	assert(ClassifyBonDriverError("BonDriverSourceFilter", 7) == ErrorStage::SetChannelFailed);
+	assert(ClassifyBonDriverError("BonDriverSourceFilter", 99) == ErrorStage::Unknown);
+	assert(ClassifyBonDriverError("system", 126) == ErrorStage::DriverFileNotFound);
+	assert(ClassifyBonDriverError("system", 193) == ErrorStage::DriverLoadFailed);
+	assert(ClassifyBonDriverError("generic", 1) == ErrorStage::Unknown);
+	assert(ClassifyWinsockError(10061, false) == ErrorStage::EdcbConnectRefused);
+	assert(ClassifyWinsockError(10060, false) == ErrorStage::EdcbConnectTimeout);
+	assert(ClassifyWinsockError(11001, true) == ErrorStage::EdcbResolveFailed);
+	assert(ClassifyWinsockError(10054, false) == ErrorStage::EdcbNoResponse);
+
+	// Report text: operation/stage/target/code/hint, no full path
+	ErrorReport rep;
+	rep.operation = "チューナーを開くこと";
+	rep.stage = ErrorStage::TunerOpenFailed;
+	rep.target = "C:\\Users\\someone\\BonDriver_Proxy.dll";
+	rep.codeText = "BonDriverSourceFilter:4";
+	rep.detail = "\"C:\\Users\\someone\\BonDriver_Proxy.dll\" が読み込めません。";
+	const std::string text = BuildErrorReportText(rep);
+	assert(text.find("チューナーを開くこと") != std::string::npos);
+	assert(text.find("チューナーオープン失敗") != std::string::npos);
+	assert(text.find("BonDriver_Proxy.dll") != std::string::npos);
+	assert(text.find("someone") == std::string::npos);
+	assert(text.find("C:") == std::string::npos);
+	assert(text.find("次に確認すること") != std::string::npos);
+
+	// Unknown stage is stated honestly
+	ErrorReport unk;
+	unk.operation = "録画を開始すること";
+	const std::string unkText = BuildErrorReportText(unk);
+	assert(unkText.find("段階不明") != std::string::npos);
+	assert(unkText.find("特定できていません") != std::string::npos);
+
 	std::puts("all edcb notice tests passed");
 	return 0;
 }

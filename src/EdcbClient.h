@@ -13,6 +13,7 @@
 
 
 #include "EdcbCore.h"
+#include "EdcbNoticeLogic.h"
 
 
 namespace TVTest
@@ -22,9 +23,17 @@ namespace TVTest
 	// Fetches the server's default reserve (recording settings preset),
 	// fills in the program fields given by the caller, and registers it.
 	// Returns false and sets *pError on failure; never falls back by itself.
+	// Structured failure detail for the error dialog: which
+	// stage failed and the Winsock / response code, if any.
+	struct EdcbErrorInfo {
+		edcbnotice::ErrorStage Stage = edcbnotice::ErrorStage::Unknown;
+		int Code = 0;	// WSA error or response parameter
+	};
+
 	bool EdcbAddReserve(
 		const String &Host, unsigned int Port, unsigned int TimeoutMs,
-		const edcbcore::Reserve &Program, String *pError);
+		const edcbcore::Reserve &Program, String *pError,
+		EdcbErrorInfo *pErrorInfo = nullptr);
 
 } // namespace TVTest
 

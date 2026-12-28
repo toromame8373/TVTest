@@ -85,6 +85,14 @@ namespace TVTest
 		}
 		void OnErrorV(StringView Format, FormatArgs Args);
 		void OnError(const LibISDB::ErrorHandler *pErrorHandler, LPCTSTR pszTitle = nullptr);
+		// Detailed error dialog: what was attempted, which stage
+		// failed (or honestly unknown), target (file name only /
+		// host:port), error code, and what to check next.
+		void ShowDetailedError(
+			LPCTSTR pszOperation,
+			const LibISDB::ErrorHandler *pErrorHandler,
+			LPCTSTR pszTarget);
+		void ShowErrorReportText(const String &Text);
 		void SetSilent(bool fSilent);
 		bool IsSilent() const { return m_fSilent; }
 		bool SaveCurrentChannel();
