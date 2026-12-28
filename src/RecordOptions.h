@@ -52,6 +52,15 @@ namespace TVTest
 		unsigned int m_EdcbTimeoutMs = 15000;
 		bool m_fEdcbFallbackInternal = false;
 		unsigned int m_EdcbDefaultDurationMinutes = 60;
+		// Physical tuner sharing between viewing (TVTest) and
+		// recording (EDCB): "exclusive" releases the driver before
+		// recording starts, "shared" assumes a sharing driver
+		// (BonDriverProxy / Mirakurun etc.), "separate" assumes
+		// different physical tuners.
+		String m_EdcbTunerSharing{TEXT("exclusive")};
+		unsigned int m_EdcbReleaseLeadSeconds = 60;
+		bool m_fEdcbReopenAfterRecord = true;
+		unsigned int m_EdcbReopenDelaySeconds = 30;
 
 		std::vector<String> m_WritePluginList;
 
@@ -104,6 +113,10 @@ namespace TVTest
 		unsigned int GetEdcbTimeoutMs() const { return m_EdcbTimeoutMs; }
 		bool GetEdcbFallbackInternal() const { return m_fEdcbFallbackInternal; }
 		unsigned int GetEdcbDefaultDurationMinutes() const { return m_EdcbDefaultDurationMinutes; }
+		bool IsEdcbExclusiveTuner() const { return m_EdcbTunerSharing == TEXT("exclusive"); }
+		unsigned int GetEdcbReleaseLeadSeconds() const { return m_EdcbReleaseLeadSeconds; }
+		bool GetEdcbReopenAfterRecord() const { return m_fEdcbReopenAfterRecord; }
+		unsigned int GetEdcbReopenDelaySeconds() const { return m_EdcbReopenDelaySeconds; }
 	};
 
 } // namespace TVTest

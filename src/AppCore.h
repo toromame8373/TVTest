@@ -22,6 +22,7 @@
 #define TVTEST_APP_CORE_H
 
 
+#include <vector>
 #include "CoreEngine.h"
 #include "ChannelManager.h"
 #include "Record.h"
@@ -167,6 +168,21 @@ namespace TVTest
 		bool StartRecordViaEdcb(
 			const CRecordManager::TimeSpecInfo *pStartTime,
 			const CRecordManager::TimeSpecInfo *pStopTime);
+
+	public:
+		// Called periodically from the main window timer. Releases the
+		// tuner before an EDCB recording starts when the physical tuner
+		// is shared exclusively, and reopens it after recording ends.
+		void CheckEdcbTunerSharing();
+
+	private:
+		struct EdcbPendingReserve {
+			SYSTEMTIME StartTime;	// local
+			SYSTEMTIME StopTime;	// local
+			bool fReleased = false;
+		};
+		std::vector<EdcbPendingReserve> m_EdcbPendingReserves;
+		bool m_fEdcbReleasedTuner = false;
 	};
 
 }

@@ -144,6 +144,12 @@ bool CRecordOptions::ReadSettings(CSettings &Settings)
 		Settings.Read(TEXT("EdcbTimeoutMs"), &m_EdcbTimeoutMs);
 		Settings.Read(TEXT("EdcbFallbackInternal"), &m_fEdcbFallbackInternal);
 		Settings.Read(TEXT("EdcbDefaultDurationMinutes"), &m_EdcbDefaultDurationMinutes);
+		String Sharing;
+		if (Settings.Read(TEXT("EdcbTunerSharing"), &Sharing) && !Sharing.empty())
+			m_EdcbTunerSharing = Sharing;
+		Settings.Read(TEXT("EdcbReleaseLeadSeconds"), &m_EdcbReleaseLeadSeconds);
+		Settings.Read(TEXT("EdcbReopenAfterRecord"), &m_fEdcbReopenAfterRecord);
+		Settings.Read(TEXT("EdcbReopenDelaySeconds"), &m_EdcbReopenDelaySeconds);
 	}
 
 	String CommandText;
@@ -186,6 +192,10 @@ bool CRecordOptions::WriteSettings(CSettings &Settings)
 	Settings.Write(TEXT("EdcbTimeoutMs"), m_EdcbTimeoutMs);
 	Settings.Write(TEXT("EdcbFallbackInternal"), m_fEdcbFallbackInternal);
 	Settings.Write(TEXT("EdcbDefaultDurationMinutes"), m_EdcbDefaultDurationMinutes);
+	Settings.Write(TEXT("EdcbTunerSharing"), m_EdcbTunerSharing);
+	Settings.Write(TEXT("EdcbReleaseLeadSeconds"), m_EdcbReleaseLeadSeconds);
+	Settings.Write(TEXT("EdcbReopenAfterRecord"), m_fEdcbReopenAfterRecord);
+	Settings.Write(TEXT("EdcbReopenDelaySeconds"), m_EdcbReopenDelaySeconds);
 	if (m_StatusBarRecordCommand != 0) {
 		Settings.Write(TEXT("StatusBarRecordCommand"), GetAppClass().CommandManager.GetCommandIDText(m_StatusBarRecordCommand));
 	} else {

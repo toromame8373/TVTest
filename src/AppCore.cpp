@@ -1334,14 +1334,46 @@ bool CAppCore::StartRecordViaEdcb(
 	}
 	Reserve.comment = TEXT("TVTestから予約");
 
+	// Shared physical tuner, exclusive mode: if recording starts
+	// within the lead time, release the driver first so that EDCB
+	// can open the tuner. Future reserves are released by
+	// CheckEdcbTunerSharing() from the main window timer.
+	bool fReleasedNow = false;
+	if (m_App.RecordOptions.IsEdcbExclusiveTuner()
+			&& m_App.CoreEngine.IsTunerOpen()) {
+		SYSTEMTIME Now;
+		::GetLocalTime(&Now);
+		if (SystemTimeDiffSeconds(StartLocal, Now)
+				<= static_cast<LONGLONG>(
+					m_App.RecordOptions.GetEdcbReleaseLeadSeconds())) {
+			m_App.AddLog(TEXT("EDCB録画のためチューナーを解放します。"));
+			CloseTuner();
+			fReleasedNow = true;
+			m_fEdcbReleasedTuner = true;
+		}
+	}
+
 	String Error;
 	if (!EdcbAddReserve(
 			m_App.RecordOptions.GetEdcbHost(),
 			m_App.RecordOptions.GetEdcbPort(),
 			m_App.RecordOptions.GetEdcbTimeoutMs(),
 			Reserve, &Error)) {
-		OnError(TEXT("EDCBへ録画予約を渡せませんでした。{}"), Error);
+		OnError(TEXT("EDCBへ録画予約を渡せませんでした。{} チューナー競合の場合は、視聴と録画で同じ物理チューナーを共有していないか、EDCB側のチューナー設定を確認してください。"), Error);
+		if (fReleasedNow && m_App.RecordOptions.GetEdcbReopenAfterRecord()
+				&& !m_App.CoreEngine.IsTunerOpen()) {
+			if (OpenTuner())
+				RestoreChannel();
+			m_fEdcbReleasedTuner = false;
+		}
 		return false;
+	}
+	if (m_App.RecordOptions.IsEdcbExclusiveTuner()) {
+		EdcbPendingReserve Pending;
+		Pending.StartTime = StartLocal;
+		Pending.StopTime = StopLocal;
+		Pending.fReleased = fReleasedNow;
+		m_EdcbPendingReserves.push_back(Pending);
 	}
 	m_App.AddLog(TEXT("EDCBへ録画予約を渡しました {} ({}/{}/{} {}:{:02}:{:02} から {} 秒)"),
 		Reserve.title,
@@ -1352,6 +1384,52 @@ bool CAppCore::StartRecordViaEdcb(
 }
 
 
+
+
+void CAppCore::CheckEdcbTunerSharing()
+{
+	if (!m_App.RecordOptions.IsEdcbBackend()
+			|| !m_App.RecordOptions.IsEdcbExclusiveTuner()
+			|| m_EdcbPendingReserves.empty())
+		return;
+
+	SYSTEMTIME Now;
+	::GetLocalTime(&Now);
+	const LONGLONG Lead =
+		static_cast<LONGLONG>(m_App.RecordOptions.GetEdcbReleaseLeadSeconds());
+	const LONGLONG ReopenDelay =
+		static_cast<LONGLONG>(m_App.RecordOptions.GetEdcbReopenDelaySeconds());
+
+	bool fAnyActive = false;
+	for (auto It = m_EdcbPendingReserves.begin();
+			It != m_EdcbPendingReserves.end();) {
+		if (SystemTimeDiffSeconds(Now, It->StopTime) > ReopenDelay) {
+			It = m_EdcbPendingReserves.erase(It);
+			continue;
+		}
+		fAnyActive = true;
+		if (!It->fReleased
+				&& SystemTimeDiffSeconds(It->StartTime, Now) <= Lead) {
+			if (m_App.CoreEngine.IsTunerOpen()) {
+				m_App.AddLog(TEXT("EDCB録画開始が近いためチューナーを解放します。"));
+				CloseTuner();
+				m_fEdcbReleasedTuner = true;
+			}
+			It->fReleased = true;
+		}
+		++It;
+	}
+
+	// Reopen for viewing after all handed-over recordings have ended.
+	if (!fAnyActive && m_fEdcbReleasedTuner
+			&& m_App.RecordOptions.GetEdcbReopenAfterRecord()
+			&& !m_App.CoreEngine.IsTunerOpen()) {
+		m_App.AddLog(TEXT("EDCB録画が終わったためチューナーを再オープンします。"));
+		if (OpenTuner())
+			RestoreChannel();
+		m_fEdcbReleasedTuner = false;
+	}
+}
 
 bool CAppCore::StartRecord(
 	LPCTSTR pszFileName,

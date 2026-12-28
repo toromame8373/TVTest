@@ -2793,6 +2793,7 @@ void CMainWindow::OnTimer(HWND hwnd, UINT id)
 				if (m_App.RecordManager.QueryStart())
 					m_App.Core.StartReservedRecord();
 			}
+			m_App.Core.CheckEdcbTunerSharing();
 
 			if (!!(UpdateStatistics &
 					(CCoreEngine::StatisticsFlag::ErrorPacketCount |
