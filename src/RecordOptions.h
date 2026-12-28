@@ -43,6 +43,15 @@ namespace TVTest
 		bool m_fShowRemainTime = false;
 		int m_StatusBarRecordCommand;
 		CRecordingSettings m_Settings;
+		// Recording backend: "edcb" delegates all recording to EDCB
+		// (EpgTimerSrv) in the background; "internal" keeps the
+		// built-in recorder.
+		String m_RecordBackend{TEXT("edcb")};
+		String m_EdcbHost{TEXT("127.0.0.1")};
+		unsigned int m_EdcbPort = 4510;
+		unsigned int m_EdcbTimeoutMs = 15000;
+		bool m_fEdcbFallbackInternal = false;
+		unsigned int m_EdcbDefaultDurationMinutes = 60;
 
 		std::vector<String> m_WritePluginList;
 
@@ -89,6 +98,12 @@ namespace TVTest
 		void SetShowRemainTime(bool fShow) { m_fShowRemainTime = fShow; }
 		bool GetShowRemainTime() const { return m_fShowRemainTime; }
 		int GetStatusBarRecordCommand() const { return m_StatusBarRecordCommand; }
+		bool IsEdcbBackend() const { return m_RecordBackend == TEXT("edcb"); }
+		const String &GetEdcbHost() const { return m_EdcbHost; }
+		unsigned int GetEdcbPort() const { return m_EdcbPort; }
+		unsigned int GetEdcbTimeoutMs() const { return m_EdcbTimeoutMs; }
+		bool GetEdcbFallbackInternal() const { return m_fEdcbFallbackInternal; }
+		unsigned int GetEdcbDefaultDurationMinutes() const { return m_EdcbDefaultDurationMinutes; }
 	};
 
 } // namespace TVTest

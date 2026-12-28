@@ -170,7 +170,7 @@
       <AdditionalIncludeDirectories>$(IntDir);Resource;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(SolutionDir)LibISDB\Projects\$(Platform)\$(Configuration)\;$(IntDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <EnableUAC>false</EnableUAC>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
@@ -225,7 +225,7 @@
       <AdditionalIncludeDirectories>$(IntDir);Resource;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(SolutionDir)LibISDB\Projects\$(Platform)\$(Configuration)\;$(IntDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <EnableUAC>false</EnableUAC>
       <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
@@ -285,7 +285,7 @@
       <AdditionalIncludeDirectories>$(IntDir);Resource;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(SolutionDir)LibISDB\Projects\$(Platform)\$(Configuration)\;$(IntDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <EnableUAC>false</EnableUAC>
       <DelayLoadDLLs>evr.dll;mf.dll;mfplat.dll;d3d9.dll;dxva2.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
@@ -348,7 +348,7 @@
       <AdditionalIncludeDirectories>$(IntDir);Resource;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(SolutionDir)LibISDB\Projects\$(Platform)\$(Configuration)\;$(IntDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <EnableUAC>false</EnableUAC>
       <DelayLoadDLLs>evr.dll;mf.dll;mfplat.dll;d3d9.dll;dxva2.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
@@ -411,7 +411,7 @@
       <AdditionalIncludeDirectories>$(IntDir);Resource;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(SolutionDir)LibISDB\Projects\$(Platform)\$(Configuration)\;$(IntDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <EnableUAC>false</EnableUAC>
       <DelayLoadDLLs>evr.dll;mf.dll;mfplat.dll;d3d9.dll;dxva2.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
@@ -474,7 +474,7 @@
       <AdditionalIncludeDirectories>$(IntDir);Resource;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>LibISDB.lib;LibISDBWindows.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(SolutionDir)LibISDB\Projects\$(Platform)\$(Configuration)\;$(IntDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <EnableUAC>false</EnableUAC>
       <DelayLoadDLLs>evr.dll;mf.dll;mfplat.dll;d3d9.dll;dxva2.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
@@ -507,6 +507,7 @@
     <ClCompile Include="Aero.cpp" />
     <ClCompile Include="AppCommand.cpp" />
     <ClCompile Include="AppCore.cpp" />
+    <ClCompile Include="EdcbClient.cpp" />
     <ClCompile Include="AppEvent.cpp" />
     <ClCompile Include="AppUtil.cpp" />
     <ClCompile Include="AudioManager.cpp" />
@@ -654,6 +655,8 @@
     <ClInclude Include="Aero.h" />
     <ClInclude Include="AppCommand.h" />
     <ClInclude Include="AppCore.h" />
+    <ClInclude Include="EdcbClient.h" />
+    <ClInclude Include="EdcbCore.h" />
     <ClInclude Include="AppEvent.h" />
     <ClInclude Include="AppUtil.h" />
     <ClInclude Include="AudioManager.h" />

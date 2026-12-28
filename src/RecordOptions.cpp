@@ -133,6 +133,18 @@ bool CRecordOptions::ReadSettings(CSettings &Settings)
 	if (Settings.Read(TEXT("RecMaxPendingSize"), &Value))
 		m_Settings.m_MaxPendingSize = std::clamp(Value, MAX_PENDING_SIZE_MIN, MAX_PENDING_SIZE_MAX);
 	Settings.Read(TEXT("ShowRecordRemainTime"), &m_fShowRemainTime);
+	{
+		String Backend;
+		if (Settings.Read(TEXT("RecordBackend"), &Backend) && !Backend.empty())
+			m_RecordBackend = Backend;
+		String Host;
+		if (Settings.Read(TEXT("EdcbHost"), &Host) && !Host.empty())
+			m_EdcbHost = Host;
+		Settings.Read(TEXT("EdcbPort"), &m_EdcbPort);
+		Settings.Read(TEXT("EdcbTimeoutMs"), &m_EdcbTimeoutMs);
+		Settings.Read(TEXT("EdcbFallbackInternal"), &m_fEdcbFallbackInternal);
+		Settings.Read(TEXT("EdcbDefaultDurationMinutes"), &m_EdcbDefaultDurationMinutes);
+	}
 
 	String CommandText;
 	if (Settings.Read(TEXT("StatusBarRecordCommand"), &CommandText)) {
@@ -168,6 +180,12 @@ bool CRecordOptions::WriteSettings(CSettings &Settings)
 	Settings.Write(TEXT("TimeShiftRecording"), m_Settings.m_fEnableTimeShift);
 	Settings.Write(TEXT("RecMaxPendingSize"), static_cast<unsigned int>(m_Settings.m_MaxPendingSize));
 	Settings.Write(TEXT("ShowRecordRemainTime"), m_fShowRemainTime);
+	Settings.Write(TEXT("RecordBackend"), m_RecordBackend);
+	Settings.Write(TEXT("EdcbHost"), m_EdcbHost);
+	Settings.Write(TEXT("EdcbPort"), m_EdcbPort);
+	Settings.Write(TEXT("EdcbTimeoutMs"), m_EdcbTimeoutMs);
+	Settings.Write(TEXT("EdcbFallbackInternal"), m_fEdcbFallbackInternal);
+	Settings.Write(TEXT("EdcbDefaultDurationMinutes"), m_EdcbDefaultDurationMinutes);
 	if (m_StatusBarRecordCommand != 0) {
 		Settings.Write(TEXT("StatusBarRecordCommand"), GetAppClass().CommandManager.GetCommandIDText(m_StatusBarRecordCommand));
 	} else {

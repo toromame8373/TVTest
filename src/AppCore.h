@@ -161,6 +161,12 @@ namespace TVTest
 
 		int GetCorresponding1SegService(int Space, WORD NetworkID, WORD TSID, WORD ServiceID) const;
 		bool GenerateRecordFileName(LPTSTR pszFileName, int MaxFileName);
+		// Delegates a recording request to EDCB. Returns true when the
+		// request was handed over (or handled by fallback), false on
+		// failure. Only called when the EDCB backend is selected.
+		bool StartRecordViaEdcb(
+			const CRecordManager::TimeSpecInfo *pStartTime,
+			const CRecordManager::TimeSpecInfo *pStopTime);
 	};
 
 }

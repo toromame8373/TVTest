@@ -23,6 +23,7 @@
 #include "AppCore.h"
 #include "AppMain.h"
 #include "AppUtil.h"
+#include "EdcbClient.h"
 #include "resource.h"
 #include "Common/DebugDef.h"
 
@@ -1196,6 +1197,162 @@ bool CAppCore::GenerateRecordFileName(LPTSTR pszFileName, int MaxFileName)
 }
 
 
+namespace
+{
+
+// Converts a record time spec (DateTime is UTC) to local SYSTEMTIME.
+// For Duration, the base is the current local time.
+bool TimeSpecToLocalTime(
+	const CRecordManager::TimeSpecInfo *pSpec, SYSTEMTIME *pLocal)
+{
+	if (pSpec == nullptr)
+		return false;
+	switch (pSpec->Type) {
+	case CRecordManager::TimeSpecType::DateTime:
+		return ::SystemTimeToTzSpecificLocalTime(
+			nullptr, &pSpec->Time.DateTime, pLocal) != FALSE;
+	case CRecordManager::TimeSpecType::Duration:
+		::GetLocalTime(pLocal);
+		return OffsetSystemTime(
+			pLocal, static_cast<LONGLONG>(pSpec->Time.Duration));
+	default:
+		return false;
+	}
+}
+
+LONGLONG SystemTimeDiffSeconds(const SYSTEMTIME &A, const SYSTEMTIME &B)
+{
+	FILETIME ftA, ftB;
+	if (!::SystemTimeToFileTime(&A, &ftA) || !::SystemTimeToFileTime(&B, &ftB))
+		return 0;
+	ULARGE_INTEGER uA, uB;
+	uA.LowPart = ftA.dwLowDateTime;
+	uA.HighPart = ftA.dwHighDateTime;
+	uB.LowPart = ftB.dwLowDateTime;
+	uB.HighPart = ftB.dwHighDateTime;
+	return (static_cast<LONGLONG>(uA.QuadPart)
+		- static_cast<LONGLONG>(uB.QuadPart)) / 10000000LL;
+}
+
+edcbcore::SysTime ToEdcbTime(const SYSTEMTIME &st)
+{
+	edcbcore::SysTime t;
+	t.year = st.wYear;
+	t.month = st.wMonth;
+	t.dayOfWeek = st.wDayOfWeek;
+	t.day = st.wDay;
+	t.hour = st.wHour;
+	t.minute = st.wMinute;
+	t.second = st.wSecond;
+	t.milliseconds = st.wMilliseconds;
+	return t;
+}
+
+} // namespace
+
+
+bool CAppCore::StartRecordViaEdcb(
+	const CRecordManager::TimeSpecInfo *pStartTime,
+	const CRecordManager::TimeSpecInfo *pStopTime)
+{
+	SYSTEMTIME StartLocal;
+	if (!TimeSpecToLocalTime(pStartTime, &StartLocal))
+		::GetLocalTime(&StartLocal);
+
+	// Current program information (title / event / station), if available.
+	CEventVariableStringMap::EventInfo Info;
+	const bool fInfo = GetVariableStringEventInfo(&Info);
+	const bool fEventValid = fInfo
+		&& Info.Event.EventID != LibISDB::EVENT_ID_INVALID
+		&& Info.Event.StartTime.IsValid()
+		&& Info.Event.Duration > 0;
+
+	SYSTEMTIME StopLocal;
+	bool fStopValid = false;
+	if (pStopTime != nullptr
+			&& pStopTime->Type == CRecordManager::TimeSpecType::DateTime) {
+		fStopValid = TimeSpecToLocalTime(pStopTime, &StopLocal);
+	} else if (pStopTime != nullptr
+			&& pStopTime->Type == CRecordManager::TimeSpecType::Duration
+			&& pStopTime->Time.Duration > 0) {
+		StopLocal = StartLocal;
+		fStopValid = OffsetSystemTime(
+			&StopLocal, static_cast<LONGLONG>(pStopTime->Time.Duration));
+	}
+	if (!fStopValid && fEventValid) {
+		// Manual recording: until the current program ends.
+		SYSTEMTIME EventStart{};
+		EventStart.wYear = static_cast<WORD>(Info.Event.StartTime.Year);
+		EventStart.wMonth = static_cast<WORD>(Info.Event.StartTime.Month);
+		EventStart.wDay = static_cast<WORD>(Info.Event.StartTime.Day);
+		EventStart.wHour = static_cast<WORD>(Info.Event.StartTime.Hour);
+		EventStart.wMinute = static_cast<WORD>(Info.Event.StartTime.Minute);
+		EventStart.wSecond = static_cast<WORD>(Info.Event.StartTime.Second);
+		StopLocal = EventStart;
+		fStopValid = OffsetSystemTime(
+			&StopLocal, static_cast<LONGLONG>(Info.Event.Duration) * 1000LL)
+			&& SystemTimeDiffSeconds(StopLocal, StartLocal) > 0;
+	}
+	if (!fStopValid) {
+		StopLocal = StartLocal;
+		OffsetSystemTime(&StopLocal,
+			static_cast<LONGLONG>(
+				m_App.RecordOptions.GetEdcbDefaultDurationMinutes()) * 60 * 1000LL);
+	}
+
+	const LONGLONG DurationSec = SystemTimeDiffSeconds(StopLocal, StartLocal);
+	if (DurationSec <= 0) {
+		OnError(TEXT("録画の終了時刻が開始時刻より前です。"));
+		return false;
+	}
+
+	edcbcore::Reserve Reserve;
+	if (fEventValid && !Info.Event.EventName.empty())
+		Reserve.title = Info.Event.EventName;
+	else
+		Reserve.title = TEXT("TVTest録画");
+	Reserve.startTime = ToEdcbTime(StartLocal);
+	Reserve.durationSecond = static_cast<uint32_t>(DurationSec);
+	if (fInfo)
+		Reserve.stationName = Info.ServiceName;
+	StreamIDInfo IDInfo;
+	if (GetCurrentStreamIDInfo(&IDInfo)) {
+		Reserve.originalNetworkID = IDInfo.NetworkID;
+		Reserve.transportStreamID = IDInfo.TransportStreamID;
+		Reserve.serviceID = IDInfo.ServiceID;
+	}
+	if (fEventValid) {
+		Reserve.eventID = Info.Event.EventID;
+		SYSTEMTIME EventStart{};
+		EventStart.wYear = static_cast<WORD>(Info.Event.StartTime.Year);
+		EventStart.wMonth = static_cast<WORD>(Info.Event.StartTime.Month);
+		EventStart.wDay = static_cast<WORD>(Info.Event.StartTime.Day);
+		EventStart.wHour = static_cast<WORD>(Info.Event.StartTime.Hour);
+		EventStart.wMinute = static_cast<WORD>(Info.Event.StartTime.Minute);
+		EventStart.wSecond = static_cast<WORD>(Info.Event.StartTime.Second);
+		Reserve.startTimeEpg = ToEdcbTime(EventStart);
+	}
+	Reserve.comment = TEXT("TVTestから予約");
+
+	String Error;
+	if (!EdcbAddReserve(
+			m_App.RecordOptions.GetEdcbHost(),
+			m_App.RecordOptions.GetEdcbPort(),
+			m_App.RecordOptions.GetEdcbTimeoutMs(),
+			Reserve, &Error)) {
+		OnError(TEXT("EDCBへ録画予約を渡せませんでした。{}"), Error);
+		return false;
+	}
+	m_App.AddLog(TEXT("EDCBへ録画予約を渡しました {} ({}/{}/{} {}:{:02}:{:02} から {} 秒)"),
+		Reserve.title,
+		StartLocal.wYear, StartLocal.wMonth, StartLocal.wDay,
+		StartLocal.wHour, StartLocal.wMinute, StartLocal.wSecond,
+		static_cast<int>(DurationSec));
+	return true;
+}
+
+
+
 bool CAppCore::StartRecord(
 	LPCTSTR pszFileName,
 	const CRecordManager::TimeSpecInfo *pStartTime,
@@ -1205,6 +1362,14 @@ bool CAppCore::StartRecord(
 {
 	if (m_App.RecordManager.IsRecording())
 		return false;
+	if (!fTimeShift && m_App.RecordOptions.IsEdcbBackend()) {
+		// All recording is delegated to EDCB (background tuner management).
+		if (StartRecordViaEdcb(pStartTime, pStopTime))
+			return true;
+		if (!m_App.RecordOptions.GetEdcbFallbackInternal())
+			return false;
+		m_App.AddLog(TEXT("EDCBへ渡せなかったため内蔵録画に切り替えます。"));
+	}
 	m_App.RecordManager.SetFileName(pszFileName);
 	m_App.RecordManager.SetStartTimeSpec(pStartTime);
 	m_App.RecordManager.SetStopTimeSpec(pStopTime);
@@ -1257,6 +1422,13 @@ bool CAppCore::ModifyRecord(
 	const CRecordManager::TimeSpecInfo *pStopTime,
 	CRecordManager::RecordClient Client)
 {
+	if (m_App.RecordOptions.IsEdcbBackend()) {
+		// A modified reservation is handed to EDCB as a new reserve.
+		if (StartRecordViaEdcb(pStartTime, pStopTime))
+			return true;
+		if (!m_App.RecordOptions.GetEdcbFallbackInternal())
+			return false;
+	}
 	m_App.RecordManager.SetFileName(pszFileName);
 	m_App.RecordManager.SetStartTimeSpec(pStartTime);
 	m_App.RecordManager.SetStopTimeSpec(pStopTime);
@@ -1268,6 +1440,17 @@ bool CAppCore::ModifyRecord(
 
 bool CAppCore::StartReservedRecord()
 {
+	if (m_App.RecordOptions.IsEdcbBackend()) {
+		// Reservation made before switching backends: hand it over now.
+		CRecordManager::TimeSpecInfo StartTime, StopTime;
+		m_App.RecordManager.GetStartTimeSpec(&StartTime);
+		m_App.RecordManager.GetStopTimeSpec(&StopTime);
+		const bool fOK = StartRecordViaEdcb(&StartTime, &StopTime);
+		m_App.RecordManager.CancelReserve();
+		m_App.StatusView.UpdateItem(STATUS_ITEM_RECORD);
+		if (fOK || !m_App.RecordOptions.GetEdcbFallbackInternal())
+			return fOK;
+	}
 	TCHAR szFileName[MAX_PATH];
 
 	/*
