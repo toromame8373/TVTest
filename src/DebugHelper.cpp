@@ -22,6 +22,8 @@
 #include "TVTest.h"
 #include "TVTestVersion.h"
 #include "DebugHelper.h"
+#include "EdcbNoticeLogic.h"
+#include <commctrl.h>
 
 
 namespace TVTest
@@ -93,6 +95,133 @@ bool CDebugHelper::Initialize()
 	}
 #endif // ENABLE_DEBUG_HELPER
 	return true;
+}
+
+
+namespace
+{
+
+// Crash Issue link state. Written from normal code paths, read
+// from the exception filter.
+bool g_fCrashIssuePrompt = true;
+bool g_fCrashIssueIncludeEnvironment = false;	// default off
+TCHAR g_szCrashIniFileName[MAX_PATH] = {};
+edcbnotice::EnvironmentInfo g_EnvironmentInfo;
+bool g_fEnvironmentInfoSet = false;
+
+std::string WideToUtf8(LPCWSTR psz)
+{
+	if (psz == nullptr || psz[0] == L'\0')
+		return std::string();
+	const int Length = ::WideCharToMultiByte(
+		CP_UTF8, 0, psz, -1, nullptr, 0, nullptr, nullptr);
+	if (Length <= 1)
+		return std::string();
+	std::string Result(Length - 1, '\0');
+	::WideCharToMultiByte(
+		CP_UTF8, 0, psz, -1, &Result[0], Length, nullptr, nullptr);
+	return Result;
+}
+
+std::string TextToUtf8(LPCTSTR psz)
+{
+#ifdef UNICODE
+	return WideToUtf8(psz);
+#else
+	if (psz == nullptr)
+		return std::string();
+	const int WideLength = ::MultiByteToWideChar(
+		CP_ACP, 0, psz, -1, nullptr, 0);
+	if (WideLength <= 1)
+		return std::string();
+	std::wstring Wide(WideLength - 1, L'\0');
+	::MultiByteToWideChar(CP_ACP, 0, psz, -1, &Wide[0], WideLength);
+	return WideToUtf8(Wide.c_str());
+#endif
+}
+
+std::string CollectCpuName()
+{
+	// HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0
+	// "ProcessorNameString" (documented registry value).
+	WCHAR szName[256] = {};
+	DWORD Size = sizeof(szName);
+	if (::RegGetValueW(HKEY_LOCAL_MACHINE,
+			L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
+			L"ProcessorNameString", RRF_RT_REG_SZ,
+			nullptr, szName, &Size) == ERROR_SUCCESS)
+		return WideToUtf8(szName);
+	return std::string();
+}
+
+std::string CollectOsVersion()
+{
+	// RtlGetVersion is not subject to version lie / manifest
+	// compatibility shims, unlike GetVersionEx.
+	typedef LONG (WINAPI *RtlGetVersionFunc)(OSVERSIONINFOW*);
+	HMODULE hNtdll = ::GetModuleHandleW(L"ntdll.dll");
+	if (hNtdll != nullptr) {
+		RtlGetVersionFunc pRtlGetVersion =
+			reinterpret_cast<RtlGetVersionFunc>(
+				::GetProcAddress(hNtdll, "RtlGetVersion"));
+		if (pRtlGetVersion != nullptr) {
+			OSVERSIONINFOW Info = {};
+			Info.dwOSVersionInfoSize = sizeof(Info);
+			if (pRtlGetVersion(&Info) == 0) {
+				char szText[128];
+				::wsprintfA(szText, "Windows %lu.%lu (build %lu)",
+					Info.dwMajorVersion, Info.dwMinorVersion,
+					Info.dwBuildNumber);
+				return szText;
+			}
+		}
+	}
+	return std::string();
+}
+
+std::string CollectMemoryGB()
+{
+	MEMORYSTATUSEX Status = {};
+	Status.dwLength = sizeof(Status);
+	if (::GlobalMemoryStatusEx(&Status)) {
+		char szText[64];
+		const double GB =
+			static_cast<double>(Status.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0);
+		::wsprintfA(szText, "%d GB",
+			static_cast<int>(GB + 0.5));
+		return szText;
+	}
+	return std::string();
+}
+
+} // namespace
+
+
+void CDebugHelper::SetCrashIssueSettings(
+	bool fPrompt, bool fIncludeEnvironment, LPCTSTR pszIniFileName)
+{
+	g_fCrashIssuePrompt = fPrompt;
+	g_fCrashIssueIncludeEnvironment = fIncludeEnvironment;
+	if (pszIniFileName != nullptr)
+		::lstrcpyn(g_szCrashIniFileName, pszIniFileName,
+			lengthof(g_szCrashIniFileName));
+}
+
+
+void CDebugHelper::SetEnvironmentInfo(
+	LPCTSTR pszBonDriverName, LPCTSTR pszRecordBackend,
+	LPCTSTR pszTunerSharing)
+{
+	edcbnotice::EnvironmentInfo Info;
+	Info.bonDriverName = TextToUtf8(pszBonDriverName);
+	Info.cpuName = CollectCpuName();
+	Info.osVersion = CollectOsVersion();
+	Info.memoryGB = CollectMemoryGB();
+	Info.tvtestVersion = VERSION_TEXT_A " (edcb-recording)";
+	Info.recordBackend = TextToUtf8(pszRecordBackend);
+	Info.tunerSharing = TextToUtf8(pszTunerSharing);
+	g_EnvironmentInfo = Info;
+	g_fEnvironmentInfoSet = true;
 }
 
 
@@ -303,15 +432,100 @@ LONG WINAPI CDebugHelper::ExceptionFilter(EXCEPTION_POINTERS *ExceptionInfo)
 		// メッセージ表示
 		s.fContinueExecution = false;
 		if (m_ExceptionFilterMode == ExceptionFilterMode::Dialog) {
-			if (ExceptionInfo->ExceptionRecord->ExceptionFlags == EXCEPTION_NONCONTINUABLE) {
-				::MessageBoxA(nullptr, s.szText, nullptr, MB_OK | MB_ICONSTOP);
-			} else {
-				::lstrcpyA(
-					s.szText + s.Length,
-					"\r\n再試行しますか？\r\n"
-					"[いいえ] を選択するとプログラムが終了します。");
-				if (::MessageBoxA(nullptr, s.szText, nullptr, MB_YESNO | MB_ICONSTOP | MB_DEFBUTTON2) == IDYES)
-					s.fContinueExecution = true;
+			const bool fNonContinuable =
+				ExceptionInfo->ExceptionRecord->ExceptionFlags == EXCEPTION_NONCONTINUABLE;
+			bool fShown = false;
+			if (g_fCrashIssuePrompt) {
+				// TaskDialog with an opt-in checkbox for including
+				// environment specs in the Issue body (default
+				// off). The Issue page is only opened in the
+				// browser; nothing is sent automatically.
+				static std::wstring s_WideText;
+				const int WideLength = ::MultiByteToWideChar(
+					CP_UTF8, 0, s.szText, -1, nullptr, 0);
+				if (WideLength > 1) {
+					s_WideText.assign(WideLength - 1, L'\0');
+					::MultiByteToWideChar(CP_UTF8, 0, s.szText, -1,
+						&s_WideText[0], WideLength);
+				} else {
+					s_WideText = L"例外が発生しました。";
+				}
+				enum { ID_RETRY_EXEC = 1001, ID_OPEN_ISSUE = 1002, ID_EXIT_APP = 1003 };
+				static const TASKDIALOG_BUTTON ButtonsContinuable[] = {
+					{ID_RETRY_EXEC, L"再試行する"},
+					{ID_OPEN_ISSUE, L"Issueを開く"},
+					{ID_EXIT_APP, L"終了する"},
+				};
+				static const TASKDIALOG_BUTTON ButtonsNonContinuable[] = {
+					{ID_OPEN_ISSUE, L"Issueを開く"},
+					{ID_EXIT_APP, L"閉じる"},
+				};
+				TASKDIALOGCONFIG Config = {};
+				Config.cbSize = sizeof(Config);
+				Config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+				if (g_fCrashIssueIncludeEnvironment)
+					Config.dwFlags |= TDF_VERIFICATION_FLAG_CHECKED;
+				Config.pszWindowTitle = L"TVTest";
+				Config.pszMainInstruction = L"エラーが発生しました";
+				Config.pszContent = s_WideText.c_str();
+				Config.pszMainIcon = TD_ERROR_ICON;
+				Config.pButtons = fNonContinuable
+					? ButtonsNonContinuable : ButtonsContinuable;
+				Config.cButtons = fNonContinuable ? 2 : 3;
+				Config.nDefaultButton = ID_EXIT_APP;
+				Config.pszVerificationText =
+					L"環境スペック（BonDriver名・CPU・OS・メモリ等）をIssue本文に含める";
+				int Button = ID_EXIT_APP;
+				BOOL fChecked = FALSE;
+				if (SUCCEEDED(::TaskDialogIndirect(
+						&Config, &Button, nullptr, &fChecked))) {
+					fShown = true;
+					const bool fIncludeEnv = fChecked != FALSE;
+					if (fIncludeEnv != g_fCrashIssueIncludeEnvironment) {
+						g_fCrashIssueIncludeEnvironment = fIncludeEnv;
+						if (g_szCrashIniFileName[0] != TEXT('\0')) {
+							::WritePrivateProfileString(
+								TEXT("Settings"),
+								TEXT("CrashIssueIncludeEnvironment"),
+								fIncludeEnv ? TEXT("1") : TEXT("0"),
+								g_szCrashIniFileName);
+						}
+					}
+					if (Button == ID_RETRY_EXEC && !fNonContinuable) {
+						s.fContinueExecution = true;
+					} else if (Button == ID_OPEN_ISSUE) {
+						std::string EnvSection;
+						if (fIncludeEnv && g_fEnvironmentInfoSet)
+							EnvSection = edcbnotice::BuildEnvironmentSection(
+								g_EnvironmentInfo);
+						const std::string Url = edcbnotice::BuildCrashIssueUrl(
+							"https://github.com/toromame8373/TVTest",
+							VERSION_TEXT_A,
+#if defined(_M_AMD64)
+							"x64",
+#elif defined(_M_IX86)
+							"x86",
+#else
+							"unknown",
+#endif
+							ExceptionInfo->ExceptionRecord->ExceptionCode,
+							s.pszExceptionCode, EnvSection);
+						::ShellExecuteA(nullptr, "open", Url.c_str(),
+							nullptr, nullptr, SW_SHOWNORMAL);
+					}
+				}
+			}
+			if (!fShown) {
+				if (fNonContinuable) {
+					::MessageBoxA(nullptr, s.szText, nullptr, MB_OK | MB_ICONSTOP);
+				} else {
+					::lstrcpyA(
+						s.szText + s.Length,
+						"\r\n再試行しますか？\r\n"
+						"[いいえ] を選択するとプログラムが終了します。");
+					if (::MessageBoxA(nullptr, s.szText, nullptr, MB_YESNO | MB_ICONSTOP | MB_DEFBUTTON2) == IDYES)
+						s.fContinueExecution = true;
+				}
 			}
 		}
 

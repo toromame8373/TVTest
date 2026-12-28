@@ -57,6 +57,18 @@ namespace TVTest
 
 		static bool Initialize();
 		static bool SetExceptionFilterMode(ExceptionFilterMode Mode);
+		// Crash dialog Issue link (fork repository). The page is
+		// only opened in the browser; nothing is sent. Including
+		// environment specs is opt-in via a checkbox in the
+		// dialog (default off) and persisted to the ini file.
+		static void SetCrashIssueSettings(
+			bool fPrompt, bool fIncludeEnvironment, LPCTSTR pszIniFileName);
+		// Snapshot of environment specs, collected before any
+		// crash (collecting inside the exception filter is
+		// unsafe). BonDriver name is reduced to the file name.
+		static void SetEnvironmentInfo(
+			LPCTSTR pszBonDriverName, LPCTSTR pszRecordBackend,
+			LPCTSTR pszTunerSharing);
 
 	private:
 #ifdef ENABLE_DEBUG_HELPER
