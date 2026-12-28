@@ -150,6 +150,10 @@ bool CRecordOptions::ReadSettings(CSettings &Settings)
 		Settings.Read(TEXT("EdcbReleaseLeadSeconds"), &m_EdcbReleaseLeadSeconds);
 		Settings.Read(TEXT("EdcbReopenAfterRecord"), &m_fEdcbReopenAfterRecord);
 		Settings.Read(TEXT("EdcbReopenDelaySeconds"), &m_EdcbReopenDelaySeconds);
+		Settings.Read(TEXT("AllowPhysicalBonDriver"), &m_fAllowPhysicalBonDriver);
+		String Patterns;
+		if (Settings.Read(TEXT("AllowedBonDriverPatterns"), &Patterns) && !Patterns.empty())
+			m_AllowedBonDriverPatterns = Patterns;
 	}
 
 	String CommandText;
@@ -196,6 +200,8 @@ bool CRecordOptions::WriteSettings(CSettings &Settings)
 	Settings.Write(TEXT("EdcbReleaseLeadSeconds"), m_EdcbReleaseLeadSeconds);
 	Settings.Write(TEXT("EdcbReopenAfterRecord"), m_fEdcbReopenAfterRecord);
 	Settings.Write(TEXT("EdcbReopenDelaySeconds"), m_EdcbReopenDelaySeconds);
+	Settings.Write(TEXT("AllowPhysicalBonDriver"), m_fAllowPhysicalBonDriver);
+	Settings.Write(TEXT("AllowedBonDriverPatterns"), m_AllowedBonDriverPatterns);
 	if (m_StatusBarRecordCommand != 0) {
 		Settings.Write(TEXT("StatusBarRecordCommand"), GetAppClass().CommandManager.GetCommandIDText(m_StatusBarRecordCommand));
 	} else {
@@ -620,3 +626,32 @@ INT_PTR CRecordOptions::DlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPar
 
 
 } // namespace TVTest
+
+
+bool CRecordOptions::IsAllowedBonDriver(LPCTSTR pszFileName) const
+{
+	if (m_fAllowPhysicalBonDriver)
+		return true;
+	if (IsStringEmpty(pszFileName))
+		return false;
+	LPCTSTR pszName = ::PathFindFileName(pszFileName);
+	// Comma-separated substrings matched case-insensitively against
+	// the driver file name (network client BonDrivers by default).
+	size_t Pos = 0;
+	while (Pos <= m_AllowedBonDriverPatterns.length()) {
+		const size_t Comma = m_AllowedBonDriverPatterns.find(TEXT(','), Pos);
+		String Pattern = m_AllowedBonDriverPatterns.substr(
+			Pos, Comma == String::npos ? String::npos : Comma - Pos);
+		while (!Pattern.empty() && Pattern.front() == TEXT(' '))
+			Pattern.erase(Pattern.begin());
+		while (!Pattern.empty() && Pattern.back() == TEXT(' '))
+			Pattern.pop_back();
+		if (!Pattern.empty()
+				&& ::StrStrI(pszName, Pattern.c_str()) != nullptr)
+			return true;
+		if (Comma == String::npos)
+			break;
+		Pos = Comma + 1;
+	}
+	return false;
+}

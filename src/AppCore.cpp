@@ -992,6 +992,14 @@ bool CAppCore::OpenTuner()
 
 bool CAppCore::OpenAndInitializeTuner(OpenTunerFlag OpenFlags)
 {
+	if (!m_App.RecordOptions.IsAllowedBonDriver(
+			m_App.CoreEngine.GetDriverFileName())) {
+		// Physical BonDrivers are kept in one place (the EDCB side);
+		// viewing goes through a network client BonDriver.
+		OnError(TEXT("物理BonDriver \"{}\" の直接使用は禁止されています。視聴はネットワーク系クライアントBonDriver経由にしてください。物理ドライバを使う場合はiniで AllowPhysicalBonDriver=1 を明示してください。"),
+			m_App.CoreEngine.GetDriverFileName());
+		return false;
+	}
 	CDriverOptions::BonDriverOptions Options(m_App.CoreEngine.GetDriverFileName());
 	m_App.DriverOptions.GetBonDriverOptions(m_App.CoreEngine.GetDriverFileName(), &Options);
 

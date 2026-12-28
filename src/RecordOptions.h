@@ -57,10 +57,17 @@ namespace TVTest
 		// recording starts, "shared" assumes a sharing driver
 		// (BonDriverProxy / Mirakurun etc.), "separate" assumes
 		// different physical tuners.
-		String m_EdcbTunerSharing{TEXT("exclusive")};
+		String m_EdcbTunerSharing{TEXT("shared")};
 		unsigned int m_EdcbReleaseLeadSeconds = 60;
 		bool m_fEdcbReopenAfterRecord = true;
 		unsigned int m_EdcbReopenDelaySeconds = 30;
+		// Physical BonDrivers live in one place only (the EDCB side).
+		// TVTest viewing goes through a network client BonDriver.
+		// Direct use of a physical BonDriver is denied unless
+		// AllowPhysicalBonDriver=1 is set explicitly.
+		bool m_fAllowPhysicalBonDriver = false;
+		String m_AllowedBonDriverPatterns{
+			TEXT("Proxy,Mirakurun,TCP,UDP,Pipe,Spinel,Network,Remote")};
 
 		std::vector<String> m_WritePluginList;
 
@@ -117,6 +124,9 @@ namespace TVTest
 		unsigned int GetEdcbReleaseLeadSeconds() const { return m_EdcbReleaseLeadSeconds; }
 		bool GetEdcbReopenAfterRecord() const { return m_fEdcbReopenAfterRecord; }
 		unsigned int GetEdcbReopenDelaySeconds() const { return m_EdcbReopenDelaySeconds; }
+		bool GetAllowPhysicalBonDriver() const { return m_fAllowPhysicalBonDriver; }
+		const String &GetAllowedBonDriverPatterns() const { return m_AllowedBonDriverPatterns; }
+		bool IsAllowedBonDriver(LPCTSTR pszFileName) const;
 	};
 
 } // namespace TVTest
