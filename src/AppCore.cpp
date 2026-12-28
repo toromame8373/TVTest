@@ -24,6 +24,7 @@
 #include "AppMain.h"
 #include "AppUtil.h"
 #include "EdcbClient.h"
+#include "EdcbNoticeLogic.h"
 #include "resource.h"
 #include "Common/DebugDef.h"
 
@@ -360,6 +361,15 @@ bool CAppCore::SetChannel(int Space, int Channel, int ServiceID/* = -1*/, bool f
 	if (pPrevChInfo == nullptr
 			|| pChInfo->GetSpace() != pPrevChInfo->GetSpace()
 			|| pChInfo->GetChannelIndex() != pPrevChInfo->GetChannelIndex()) {
+		// Single tuner: while a handed-over EDCB recording is
+		// using the only tuner, refuse moves to another channel
+		// and tell the user why (popup, with cooldown).
+		if (CheckEdcbSingleTunerBlock(
+				pChInfo->GetNetworkID(),
+				pChInfo->GetTransportStreamID())) {
+			m_App.ChannelManager.SetCurrentChannel(OldSpace, OldChannel);
+			return false;
+		}
 		if (ServiceID > 0) {
 			const CChannelList *pChList = m_App.ChannelManager.GetCurrentChannelList();
 			const int Index = pChList->FindByIndex(pChInfo->GetSpace(), pChInfo->GetChannelIndex(), ServiceID);
@@ -406,6 +416,13 @@ bool CAppCore::SetChannel(int Space, int Channel, int ServiceID/* = -1*/, bool f
 		if (!pSourceFilter->SetChannelAndPlay(pChInfo->GetSpace(), pChInfo->GetChannelIndex())) {
 			m_App.AddLogRaw(CLogItem::LogType::Error, pSourceFilter->GetLastErrorText());
 			m_App.ChannelManager.SetCurrentChannel(OldSpace, OldChannel);
+			// The client driver may have refused because the
+			// only tuner is recording (e.g. a reserve entered
+			// directly on the EDCB side that this TVTest knows
+			// about only through a handed-over reserve).
+			CheckEdcbSingleTunerBlock(
+				pChInfo->GetNetworkID(),
+				pChInfo->GetTransportStreamID());
 			return false;
 		}
 
@@ -1009,6 +1026,10 @@ bool CAppCore::OpenAndInitializeTuner(OpenTunerFlag OpenFlags)
 		return false;
 
 	m_App.AddLog(TEXT("{} を読み込みました。"), m_App.CoreEngine.GetDriverFileName());
+	CDebugHelper::SetEnvironmentInfo(
+		m_App.CoreEngine.GetDriverFileName(),
+		m_App.RecordOptions.GetRecordBackend().c_str(),
+		m_App.RecordOptions.GetEdcbTunerSharing().c_str());
 
 	ApplyBonDriverOptions();
 
@@ -1242,6 +1263,24 @@ LONGLONG SystemTimeDiffSeconds(const SYSTEMTIME &A, const SYSTEMTIME &B)
 		- static_cast<LONGLONG>(uB.QuadPart)) / 10000000LL;
 }
 
+long long SystemTimeToSeconds(const SYSTEMTIME &st)
+{
+	FILETIME ft;
+	if (!::SystemTimeToFileTime(&st, &ft))
+		return 0;
+	ULARGE_INTEGER u;
+	u.LowPart = ft.dwLowDateTime;
+	u.HighPart = ft.dwHighDateTime;
+	return static_cast<long long>(u.QuadPart / 10000000ULL);
+}
+
+long long NowSeconds()
+{
+	SYSTEMTIME Now;
+	::GetLocalTime(&Now);
+	return SystemTimeToSeconds(Now);
+}
+
 edcbcore::SysTime ToEdcbTime(const SYSTEMTIME &st)
 {
 	edcbcore::SysTime t;
@@ -1376,12 +1415,24 @@ bool CAppCore::StartRecordViaEdcb(
 		}
 		return false;
 	}
-	if (m_App.RecordOptions.IsEdcbExclusiveTuner()) {
+	{
+		// Always remember handed-over reserves: the single-tuner
+		// popup and the exclusive release both need them.
 		EdcbPendingReserve Pending;
 		Pending.StartTime = StartLocal;
 		Pending.StopTime = StopLocal;
 		Pending.fReleased = fReleasedNow;
+		Pending.Title = Reserve.title;
+		Pending.StationName = Reserve.stationName;
+		Pending.NetworkID = Reserve.originalNetworkID;
+		Pending.TransportStreamID = Reserve.transportStreamID;
+		Pending.ServiceID = Reserve.serviceID;
 		m_EdcbPendingReserves.push_back(Pending);
+		if (fReleasedNow) {
+			// The tuner was just taken for this recording.
+			m_EdcbPendingReserves.back().fNotified = true;
+			ShowEdcbSingleTunerPopup(m_EdcbPendingReserves.back());
+		}
 	}
 	m_App.AddLog(TEXT("EDCBへ録画予約を渡しました {} ({}/{}/{} {}:{:02}:{:02} から {} 秒)"),
 		Reserve.title,
@@ -1394,19 +1445,120 @@ bool CAppCore::StartRecordViaEdcb(
 
 
 
+
+namespace
+{
+
+edcbnotice::PopupSettings MakePopupSettings(const CRecordOptions &Options)
+{
+	edcbnotice::PopupSettings s;
+	s.enabled = Options.GetEdcbSingleTunerPopup();
+	s.tunerCount = static_cast<int>(Options.GetEdcbTunerCount());
+	s.separateTuner = Options.IsEdcbSeparateTuner();
+	s.cooldownSeconds =
+		static_cast<long long>(Options.GetEdcbPopupCooldownSeconds());
+	return s;
+}
+
+} // namespace
+
+
+void CAppCore::PruneEdcbPendingReserves()
+{
+	const long long Now = NowSeconds();
+	const long long Keep =
+		static_cast<long long>(m_App.RecordOptions.GetEdcbReopenDelaySeconds());
+	std::erase_if(m_EdcbPendingReserves,
+		[Now, Keep](const EdcbPendingReserve &Reserve) {
+			return SystemTimeToSeconds(Reserve.StopTime) + Keep < Now;
+		});
+}
+
+
+void CAppCore::ShowEdcbSingleTunerPopup(const EdcbPendingReserve &Reserve)
+{
+	const edcbnotice::PopupSettings Settings =
+		MakePopupSettings(m_App.RecordOptions);
+	if (!edcbnotice::IsSingleTunerConflict(Settings) || m_fSilent)
+		return;
+	const long long Now = NowSeconds();
+	if (!edcbnotice::CooldownElapsed(
+			Now, m_EdcbPopupLastShown, Settings.cooldownSeconds))
+		return;
+	m_EdcbPopupLastShown = Now;
+
+	String Text = TEXT("録画予約のためチャンネルが変更されました。");
+	if (!Reserve.StationName.empty() || !Reserve.Title.empty()) {
+		Text += TEXT("\n\n録画中: ");
+		if (!Reserve.StationName.empty())
+			Text += Reserve.StationName;
+		if (!Reserve.Title.empty()) {
+			if (!Reserve.StationName.empty())
+				Text += TEXT(" ");
+			Text += Reserve.Title;
+		}
+	}
+	TCHAR szEnd[64];
+	::wsprintf(szEnd, TEXT("\n\nチューナーが1台のため、録画終了 (%d:%02d) まで他のチャンネルは視聴できません。"),
+		Reserve.StopTime.wHour, Reserve.StopTime.wMinute);
+	Text += szEnd;
+	m_App.AddLog(TEXT("録画予約のためチャンネルが変更されました。{} {}"),
+		Reserve.StationName, Reserve.Title);
+	::MessageBox(m_App.UICore.GetDialogOwner(), Text.c_str(),
+		TEXT("録画予約"), MB_OK | MB_ICONINFORMATION);
+}
+
+
+bool CAppCore::CheckEdcbSingleTunerBlock(
+	WORD NetworkID, WORD TransportStreamID)
+{
+	if (!m_App.RecordOptions.IsEdcbBackend())
+		return false;
+	PruneEdcbPendingReserves();
+	const edcbnotice::PopupSettings Settings =
+		MakePopupSettings(m_App.RecordOptions);
+	const long long Now = NowSeconds();
+	for (auto &Reserve : m_EdcbPendingReserves) {
+		edcbnotice::ReserveWindow Window;
+		Window.start = SystemTimeToSeconds(Reserve.StartTime);
+		Window.stop = SystemTimeToSeconds(Reserve.StopTime);
+		Window.networkID = Reserve.NetworkID;
+		Window.transportStreamID = Reserve.TransportStreamID;
+		Window.serviceID = Reserve.ServiceID;
+		Window.notified = Reserve.fNotified;
+		if (edcbnotice::ShouldBlockChannelChange(
+				Now, Window,
+				NetworkID, TransportStreamID, Settings)) {
+			Reserve.fNotified = true;
+			ShowEdcbSingleTunerPopup(Reserve);
+			return true;
+		}
+	}
+	return false;
+}
+
+
 void CAppCore::CheckEdcbTunerSharing()
 {
 	if (!m_App.RecordOptions.IsEdcbBackend()
-			|| !m_App.RecordOptions.IsEdcbExclusiveTuner()
 			|| m_EdcbPendingReserves.empty())
 		return;
 
 	SYSTEMTIME Now;
 	::GetLocalTime(&Now);
+	const long long NowSec = SystemTimeToSeconds(Now);
 	const LONGLONG Lead =
 		static_cast<LONGLONG>(m_App.RecordOptions.GetEdcbReleaseLeadSeconds());
 	const LONGLONG ReopenDelay =
 		static_cast<LONGLONG>(m_App.RecordOptions.GetEdcbReopenDelaySeconds());
+	const bool fExclusive = m_App.RecordOptions.IsEdcbExclusiveTuner();
+	const edcbnotice::PopupSettings Settings =
+		MakePopupSettings(m_App.RecordOptions);
+
+	// Current viewing channel, for the forced-change popup.
+	StreamIDInfo Viewing{};
+	const bool fViewingKnown = GetCurrentStreamIDInfo(&Viewing)
+		&& Viewing.TransportStreamID != 0;
 
 	bool fAnyActive = false;
 	for (auto It = m_EdcbPendingReserves.begin();
@@ -1416,7 +1568,7 @@ void CAppCore::CheckEdcbTunerSharing()
 			continue;
 		}
 		fAnyActive = true;
-		if (!It->fReleased
+		if (fExclusive && !It->fReleased
 				&& SystemTimeDiffSeconds(It->StartTime, Now) <= Lead) {
 			if (m_App.CoreEngine.IsTunerOpen()) {
 				m_App.AddLog(TEXT("EDCB録画開始が近いためチューナーを解放します。"));
@@ -1424,6 +1576,27 @@ void CAppCore::CheckEdcbTunerSharing()
 				m_fEdcbReleasedTuner = true;
 			}
 			It->fReleased = true;
+			// The viewing channel was just taken for recording.
+			It->fNotified = true;
+			ShowEdcbSingleTunerPopup(*It);
+		} else if (!It->fNotified) {
+			// Shared client driver: once the recording is active
+			// on the only tuner, viewing another channel is no
+			// longer possible. Notify once per reserve.
+			edcbnotice::ReserveWindow Window;
+			Window.start = SystemTimeToSeconds(It->StartTime);
+			Window.stop = SystemTimeToSeconds(It->StopTime);
+			Window.networkID = It->NetworkID;
+			Window.transportStreamID = It->TransportStreamID;
+			Window.serviceID = It->ServiceID;
+			Window.notified = It->fNotified;
+			if (edcbnotice::ShouldNotifyForcedChange(
+					NowSec, Window,
+					Viewing.NetworkID, Viewing.TransportStreamID,
+					fViewingKnown, Settings)) {
+				It->fNotified = true;
+				ShowEdcbSingleTunerPopup(*It);
+			}
 		}
 		++It;
 	}

@@ -180,9 +180,23 @@ namespace TVTest
 			SYSTEMTIME StartTime;	// local
 			SYSTEMTIME StopTime;	// local
 			bool fReleased = false;
+			bool fNotified = false;	// single-tuner popup shown
+			String Title;
+			String StationName;
+			WORD NetworkID = 0;
+			WORD TransportStreamID = 0;
+			WORD ServiceID = 0;
 		};
 		std::vector<EdcbPendingReserve> m_EdcbPendingReserves;
 		bool m_fEdcbReleasedTuner = false;
+		long long m_EdcbPopupLastShown = -1;	// FILETIME seconds
+		// Single-tuner conflict popup. Returns true when a channel
+		// change to (NetworkID, TransportStreamID) must be refused
+		// because a handed-over EDCB recording is using the only
+		// tuner; shows the popup (subject to cooldown).
+		bool CheckEdcbSingleTunerBlock(WORD NetworkID, WORD TransportStreamID);
+		void ShowEdcbSingleTunerPopup(const EdcbPendingReserve &Reserve);
+		void PruneEdcbPendingReserves();
 	};
 
 }

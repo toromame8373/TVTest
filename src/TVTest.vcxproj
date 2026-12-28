@@ -657,6 +657,7 @@
     <ClInclude Include="AppCore.h" />
     <ClInclude Include="EdcbClient.h" />
     <ClInclude Include="EdcbCore.h" />
+    <ClInclude Include="EdcbNoticeLogic.h" />
     <ClInclude Include="AppEvent.h" />
     <ClInclude Include="AppUtil.h" />
     <ClInclude Include="AudioManager.h" />

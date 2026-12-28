@@ -151,6 +151,16 @@ bool CRecordOptions::ReadSettings(CSettings &Settings)
 		Settings.Read(TEXT("EdcbReopenAfterRecord"), &m_fEdcbReopenAfterRecord);
 		Settings.Read(TEXT("EdcbReopenDelaySeconds"), &m_EdcbReopenDelaySeconds);
 		Settings.Read(TEXT("AllowPhysicalBonDriver"), &m_fAllowPhysicalBonDriver);
+		Settings.Read(TEXT("EdcbTunerCount"), &m_EdcbTunerCount);
+		Settings.Read(TEXT("EdcbSingleTunerPopup"), &m_fEdcbSingleTunerPopup);
+		Settings.Read(TEXT("EdcbPopupCooldownSeconds"), &m_EdcbPopupCooldownSeconds);
+		Settings.Read(TEXT("CrashIssuePrompt"), &m_fCrashIssuePrompt);
+		Settings.Read(TEXT("CrashIssueIncludeEnvironment"), &m_fCrashIssueIncludeEnvironment);
+		CDebugHelper::SetCrashIssueSettings(
+			m_fCrashIssuePrompt, m_fCrashIssueIncludeEnvironment,
+			GetAppClass().GetIniFileName());
+		CDebugHelper::SetEnvironmentInfo(
+			nullptr, m_RecordBackend.c_str(), m_EdcbTunerSharing.c_str());
 		String Patterns;
 		if (Settings.Read(TEXT("AllowedBonDriverPatterns"), &Patterns) && !Patterns.empty())
 			m_AllowedBonDriverPatterns = Patterns;
@@ -202,6 +212,11 @@ bool CRecordOptions::WriteSettings(CSettings &Settings)
 	Settings.Write(TEXT("EdcbReopenDelaySeconds"), m_EdcbReopenDelaySeconds);
 	Settings.Write(TEXT("AllowPhysicalBonDriver"), m_fAllowPhysicalBonDriver);
 	Settings.Write(TEXT("AllowedBonDriverPatterns"), m_AllowedBonDriverPatterns);
+	Settings.Write(TEXT("EdcbTunerCount"), m_EdcbTunerCount);
+	Settings.Write(TEXT("EdcbSingleTunerPopup"), m_fEdcbSingleTunerPopup);
+	Settings.Write(TEXT("EdcbPopupCooldownSeconds"), m_EdcbPopupCooldownSeconds);
+	Settings.Write(TEXT("CrashIssuePrompt"), m_fCrashIssuePrompt);
+	Settings.Write(TEXT("CrashIssueIncludeEnvironment"), m_fCrashIssueIncludeEnvironment);
 	if (m_StatusBarRecordCommand != 0) {
 		Settings.Write(TEXT("StatusBarRecordCommand"), GetAppClass().CommandManager.GetCommandIDText(m_StatusBarRecordCommand));
 	} else {

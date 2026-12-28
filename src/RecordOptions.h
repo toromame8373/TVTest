@@ -66,6 +66,18 @@ namespace TVTest
 		// Direct use of a physical BonDriver is denied unless
 		// AllowPhysicalBonDriver=1 is set explicitly.
 		bool m_fAllowPhysicalBonDriver = false;
+		// Single-tuner recording popup: when only one tuner is
+		// shared between viewing and EDCB recording, notify (and
+		// refuse the channel change) instead of silently losing
+		// the viewing channel.
+		unsigned int m_EdcbTunerCount = 1;
+		bool m_fEdcbSingleTunerPopup = true;
+		unsigned int m_EdcbPopupCooldownSeconds = 300;
+		// Crash dialog: offer opening a prefilled Issue page in
+		// the fork repository. Environment specs are included
+		// only when the checkbox is on (default off).
+		bool m_fCrashIssuePrompt = true;
+		bool m_fCrashIssueIncludeEnvironment = false;
 		String m_AllowedBonDriverPatterns{
 			TEXT("Proxy,Mirakurun,TCP,UDP,Pipe,Spinel,Network,Remote")};
 
@@ -115,6 +127,8 @@ namespace TVTest
 		bool GetShowRemainTime() const { return m_fShowRemainTime; }
 		int GetStatusBarRecordCommand() const { return m_StatusBarRecordCommand; }
 		bool IsEdcbBackend() const { return m_RecordBackend == TEXT("edcb"); }
+		const String &GetRecordBackend() const { return m_RecordBackend; }
+		const String &GetEdcbTunerSharing() const { return m_EdcbTunerSharing; }
 		const String &GetEdcbHost() const { return m_EdcbHost; }
 		unsigned int GetEdcbPort() const { return m_EdcbPort; }
 		unsigned int GetEdcbTimeoutMs() const { return m_EdcbTimeoutMs; }
@@ -127,6 +141,12 @@ namespace TVTest
 		bool GetAllowPhysicalBonDriver() const { return m_fAllowPhysicalBonDriver; }
 		const String &GetAllowedBonDriverPatterns() const { return m_AllowedBonDriverPatterns; }
 		bool IsAllowedBonDriver(LPCTSTR pszFileName) const;
+		unsigned int GetEdcbTunerCount() const { return m_EdcbTunerCount; }
+		bool GetEdcbSingleTunerPopup() const { return m_fEdcbSingleTunerPopup; }
+		unsigned int GetEdcbPopupCooldownSeconds() const { return m_EdcbPopupCooldownSeconds; }
+		bool GetCrashIssuePrompt() const { return m_fCrashIssuePrompt; }
+		bool GetCrashIssueIncludeEnvironment() const { return m_fCrashIssueIncludeEnvironment; }
+		bool IsEdcbSeparateTuner() const { return m_EdcbTunerSharing == TEXT("separate"); }
 	};
 
 } // namespace TVTest
