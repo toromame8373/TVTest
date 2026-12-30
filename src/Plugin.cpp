@@ -3348,12 +3348,12 @@ LRESULT CPlugin::OnPluginMessage(WPARAM wParam, LPARAM lParam)
 			const LibISDB::AnalyzerFilter *pAnalyzer =
 				GetAppClass().CoreEngine.GetFilter<LibISDB::AnalyzerFilter>();
 			LibISDB::String Name;
-			if (pAnalyzer->GetNetworkName(&Name)) {
+			if (pAnalyzer != nullptr && pAnalyzer->GetNetworkName(&Name)) {
 				StringCopy(pChannelInfo->szNetworkName, Name.c_str());
 			} else {
 				pChannelInfo->szNetworkName[0] = '\0';
 			}
-			if (!pAnalyzer->GetTSName(&Name)) {
+			if (pAnalyzer != nullptr && pAnalyzer->GetTSName(&Name)) {
 				StringCopy(pChannelInfo->szTransportStreamName, Name.c_str());
 			} else {
 				pChannelInfo->szTransportStreamName[0] = '\0';
