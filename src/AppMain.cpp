@@ -1369,6 +1369,9 @@ LRESULT CAppMain::ReceiveInterprocessMessage(HWND hwnd, WPARAM wParam, LPARAM lP
 
 	const COPYDATASTRUCT *pcds = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
 
+	if (pcds == nullptr)
+		return FALSE;
+
 	switch (pcds->dwData) {
 	case PROCESS_MESSAGE_EXECUTE:
 		if (pcds->cbData >= sizeof(TCHAR) && pcds->lpData != nullptr) {
