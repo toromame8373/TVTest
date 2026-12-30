@@ -13,8 +13,7 @@ jobs:
       - uses: microsoft/setup-msbuild@v2
       - name: Build Release x64
         run: |
-          msbuild src\LibISDB\Projects\LibISDB.vcxproj /p:Configuration=Release /p:Platform=x64 /m
-          msbuild src\LibISDB\Projects\LibISDBWindows.vcxproj /p:Configuration=Release /p:Platform=x64 /m
+          foreach ($proj in 'BaseClasses','fdk-aac','liba52','libfaad','libmad','LibISDB','LibISDBWindows') { msbuild "src\LibISDB\Projects\$proj.vcxproj" /p:Configuration=Release /p:Platform=x64 /m; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
           msbuild src\TVTest.sln /p:Configuration=Release /p:Platform=x64 /m
       - name: Collect
         shell: pwsh
