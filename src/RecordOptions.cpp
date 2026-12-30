@@ -640,9 +640,6 @@ INT_PTR CRecordOptions::DlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lPar
 }
 
 
-} // namespace TVTest
-
-
 bool CRecordOptions::IsAllowedBonDriver(LPCTSTR pszFileName) const
 {
 	if (m_fAllowPhysicalBonDriver)
@@ -670,3 +667,6 @@ bool CRecordOptions::IsAllowedBonDriver(LPCTSTR pszFileName) const
 	}
 	return false;
 }
+
+
+} // namespace TVTest
