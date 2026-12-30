@@ -793,7 +793,11 @@ void CClockStatusItem::SetInterpolateTOT(bool fInterpolate)
 {
 	LibISDB::BlockLock Lock(m_Lock);
 
-	m_fInterpolateTOT = fInterpolate;
+	if (m_fInterpolateTOT != fInterpolate) {
+		m_fInterpolateTOT = fInterpolate;
+		m_Time.Reset();
+		Update();
+	}
 }
 
 void CClockStatusItem::FormatTime(const LibISDB::DateTime &Time, LPTSTR pszText, int MaxLength) const
