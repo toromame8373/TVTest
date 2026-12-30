@@ -1702,6 +1702,7 @@ bool CMainWindow::OnCreate(const CREATESTRUCT *pcs)
 	m_App.StatusView.AddItem(new CSignalLevelStatusItem);
 	CClockStatusItem *pClockStatusItem = new CClockStatusItem;
 	pClockStatusItem->SetTOT(m_App.StatusOptions.GetShowTOTTime());
+	pClockStatusItem->SetInterpolateTOT(m_App.StatusOptions.GetInterpolateTOTTime());
 	m_App.StatusView.AddItem(pClockStatusItem);
 	CProgramInfoStatusItem *pProgramInfoStatusItem = new CProgramInfoStatusItem;
 	pProgramInfoStatusItem->EnablePopupInfo(m_App.StatusOptions.IsPopupProgramInfoEnabled());
