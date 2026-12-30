@@ -326,7 +326,8 @@ bool CArgsParser::GetDurationValue(int *pValue) const
 	// ?h?m?s 形式の時間指定をパースする
 	// 単位の指定が無い場合は秒単位と解釈する
 	LPCWSTR p = m_ppszArgList[m_CurPos];
-	int DurationSec = 0, Duration = 0;
+	long long DurationSec = 0;
+	long Duration = 0;
 
 	while (*p != L'\0') {
 		if (*p == L'-' || (*p >= L'0' && *p <= L'9')) {
@@ -338,10 +339,10 @@ bool CArgsParser::GetDurationValue(int *pValue) const
 		} else {
 			switch (*p) {
 			case L'h': case L'H':
-				DurationSec += Duration * (60 * 60);
+				DurationSec += static_cast<long long>(Duration) * (60 * 60);
 				break;
 			case L'm': case L'M':
-				DurationSec += Duration * 60;
+				DurationSec += static_cast<long long>(Duration) * 60;
 				break;
 			case L's': case L'S':
 				DurationSec += Duration;
@@ -352,7 +353,9 @@ bool CArgsParser::GetDurationValue(int *pValue) const
 		}
 	}
 	DurationSec += Duration;
-	*pValue = DurationSec;
+	if (DurationSec > INT_MAX || DurationSec < INT_MIN)
+		return false;
+	*pValue = static_cast<int>(DurationSec);
 
 	return true;
 }
